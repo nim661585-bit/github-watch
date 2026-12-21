@@ -1,0 +1,72 @@
+name: Build & Release APK
+
+# 每次推送到 main（只要改动了原生代码或构建脚本）都会重新构建 APK，
+# 并自动创建 / 更新对应的 GitHub Release，把 APK 挂到 Release 附件里。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'wear/**'
+      - 'android/**'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK packages
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SM="$(command -v sdkmanager || true)"
+          [ -n "$SM" ] || SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          yes | "$SM" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
+          "$SM" --sdk_root="$SDK" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Build APK
+        run: ./wear/build.sh
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VER="$(grep -E '^VER_NAME=' wear/build.sh | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          CODE="$(grep -E '^VER_CODE=' wear/build.sh | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          TAG="v$VER"
+          APK="dist/GitHubWatch-$VER.apk"
+          [ -f "$APK" ] || { echo "未找到构建产物：$APK"; exit 1; }
+
+          NOTES="$(cat <<EOF
+          GitHub 手表端 $VER（versionCode $CODE）· 原生 Wear OS 应用
+
+          - 界面由 Canvas 直接绘制，不含 WebView / 网页资源
+          - 直连 api.github.com，Token 只保存在本机
+          - 由 GitHub Actions 在 \`$GITHUB_SHA\` 上自动构建并发布
+
+          安装：\`adb install -r GitHubWatch-$VER.apk\`，或传到手表上点开安装。
+          EOF
+          )"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+            gh release edit "$TAG" --notes "$NOTES"
+            echo "已更新 Release $TAG 的 APK 附件"
+          else
+            gh release create "$TAG" "$APK" --target "$GITHUB_SHA" \
+              --title "GitHub 手表端 $VER" --notes "$NOTES"
+            echo "已创建 Release $TAG"
+          fi

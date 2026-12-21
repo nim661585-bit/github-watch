@@ -9,6 +9,13 @@
 
 ![原生界面预览](wear/preview-grid.png)
 
+## 仓库与自动发布
+
+- 仓库：https://github.com/nim661585-bit/github-watch
+- Releases（APK 下载）：https://github.com/nim661585-bit/github-watch/releases
+- 自动化：每次推送到 `main` 且改动 `wear/**`、`android/**` 或工作流本身时，GitHub Actions 会按 `wear/build.sh` 重新构建 APK，并自动创建或更新 `v<VER_NAME>` 对应的 Release 附件（见 `.github/workflows/release.yml`）。
+- 发新版：修改 `wear/build.sh` 顶部的 `VER_NAME` / `VER_CODE` 后提交推送即可，无需手动打包上传。
+
 ## 在线下载
 
 - 下载页：https://a2d6323a27a697201.app.workbuddy.host/?sharecode=JQ5245IG5Z
