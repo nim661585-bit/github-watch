@@ -24,7 +24,7 @@
 ## 在线下载
 
 - 下载页：https://a2d6323a27a697201.app.workbuddy.host/?sharecode=JQ5245IG5Z
-- APK 直链：https://a2d6323a27a697201.app.workbuddy.host/GitHubWatch-2.0.2.apk?sharecode=JQ5245IG5Z （响应头为 `application/vnd.android.package-archive`）
+- APK 直链：https://a2d6323a27a697201.app.workbuddy.host/GitHubWatch-2.0.0.apk?sharecode=JQ5245IG5Z （响应头为 `application/vnd.android.package-archive`）
 - 网页版体验：https://a2d6323a27a697201.app.workbuddy.host/web/?sharecode=JQ5245IG5Z
 
 > 两条链接都必须带 `?sharecode=...`，它是访问凭据，去掉会返回 403。
