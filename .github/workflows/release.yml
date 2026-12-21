@@ -1,18 +1,36 @@
 name: Build & Release APK
 
-# 每次推送到 main（只要改动了原生代码或构建脚本）都会重新构建 APK，
-# 并自动创建 / 更新对应的 GitHub Release，把 APK 挂到 Release 附件里。
+# 永久自动发布（不依赖任何个人令牌，使用仓库内置 GITHUB_TOKEN）：
+#   - 推送到 main 且改动到 wear/**、android/**、scripts/** 或本工作流时触发
+#   - 每周一 03:00 UTC 定时巡检一次（有源码变化才出新版本）
+#   - 也可在 Actions 页面手动 Run workflow（可勾选强制重发当前版本）
+# 版本规则（scripts/next-release.sh）：
+#   - wear/build.sh 的 VER_NAME 对应的 tag 不存在 → 按该版本发布（手动改版本号）
+#   - tag 已存在但源码相对该 tag 有改动 → 自动把补丁号 +1、versionCode +1，提交回 main 后发布
+#   - 仅文档/脚本等非源码改动 → 跳过
 on:
   push:
     branches: [main]
     paths:
       - 'wear/**'
       - 'android/**'
+      - 'scripts/**'
       - '.github/workflows/release.yml'
+  schedule:
+    - cron: '0 3 * * 1'
   workflow_dispatch:
+    inputs:
+      force:
+        description: '强制重新构建并覆盖当前版本 Release'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+
+concurrency:
+  group: apk-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-and-release:
@@ -20,6 +38,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -36,28 +57,38 @@ jobs:
           yes | "$SM" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
           "$SM" --sdk_root="$SDK" "platforms;android-34" "build-tools;34.0.0"
 
+      - name: Resolve next version
+        id: ver
+        env:
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force || false }}
+        run: bash scripts/next-release.sh
+
       - name: Build APK
+        if: steps.ver.outputs.release == 'true'
         run: ./wear/build.sh
 
       - name: Publish GitHub Release
+        if: steps.ver.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          TARGET_SHA: ${{ steps.ver.outputs.target_sha }}
+          APK: ${{ steps.ver.outputs.apk }}
         run: |
           set -euo pipefail
-          VER="$(grep -E '^VER_NAME=' wear/build.sh | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
-          CODE="$(grep -E '^VER_CODE=' wear/build.sh | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
-          TAG="v$VER"
-          APK="dist/GitHubWatch-$VER.apk"
           [ -f "$APK" ] || { echo "未找到构建产物：$APK"; exit 1; }
+          CODE="$(grep -E '^VER_CODE=' wear/build.sh | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
 
           NOTES="$(cat <<EOF
-          GitHub 手表端 $VER（versionCode $CODE）· 原生 Wear OS 应用
+          GitHub 手表端 $VERSION（versionCode $CODE）· 原生 Wear OS 应用
 
           - 界面由 Canvas 直接绘制，不含 WebView / 网页资源
           - 直连 api.github.com，Token 只保存在本机
+          - 内置自动更新：启动时检查最新 Release，后台下载并校验 SHA-256，点「安装」即可升级
           - 由 GitHub Actions 在 \`$GITHUB_SHA\` 上自动构建并发布
 
-          安装：\`adb install -r GitHubWatch-$VER.apk\`，或传到手表上点开安装。
+          安装：\`adb install -r GitHubWatch-$VERSION.apk\`，或传到手表上点开安装。
           EOF
           )"
 
@@ -66,7 +97,7 @@ jobs:
             gh release edit "$TAG" --notes "$NOTES"
             echo "已更新 Release $TAG 的 APK 附件"
           else
-            gh release create "$TAG" "$APK" --target "$GITHUB_SHA" \
-              --title "GitHub 手表端 $VER" --notes "$NOTES"
+            gh release create "$TAG" "$APK" --target "$TARGET_SHA" \
+              --title "GitHub 手表端 $VERSION" --notes "$NOTES"
             echo "已创建 Release $TAG"
           fi

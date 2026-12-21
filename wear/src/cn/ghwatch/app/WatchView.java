@@ -46,6 +46,9 @@ public class WatchView extends View {
         void toast(String msg);
         void onInputRect(float l, float t, float r, float b, boolean visible);
         boolean hasInputText();
+        /* 应用内自动更新 */
+        void checkUpdate(boolean manual);
+        void installUpdate();
     }
 
     /* ---------------- 调色板（对齐网页端 GitHub 深色） ---------------- */
@@ -623,6 +626,7 @@ public class WatchView extends View {
             pageItems.add(new HeaderItem(W, "概览", ""));
             pageItems.add(new GapItem(10));
             pageItems.add(new EmptyItem(W, "!", S.loadErr, true, "重试", "retry"));
+            addUpdateSection(W);
             return;
         }
         if ("public".equals(S.mode)) {
@@ -637,6 +641,7 @@ public class WatchView extends View {
             pageItems.add(new GapItem(8));
             String who = "@" + (S.login == null ? "" : S.login) + (S.fetchedAt > 0 ? " · " + timeAgo(new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(new Date(S.fetchedAt))) + "更新" : " · 未同步");
             pageItems.add(new TipItem(W, who, 1));
+            addUpdateSection(W);
             return;
         }
         String meta = "";
@@ -656,6 +661,40 @@ public class WatchView extends View {
                 new String[]{"待办", "连续贡献", "半年贡献"},
                 new int[]{RGB_BLUE, RGB_GREEN_L, RGB_PURPLE},
                 new String[]{"goto:2", "goto:3", "goto:3"}));
+        addUpdateSection(W);
+    }
+
+    /** 概览页底部的自动更新区域 */
+    void addUpdateSection(int W) {
+        String st = S.updState == null ? "idle" : S.updState;
+        String ver = S.appVersion == null ? "" : S.appVersion;
+        if ("checking".equals(st)) {
+            pageItems.add(new GapItem(10));
+            pageItems.add(new TipItem(W, "正在检查更新…", 1));
+        } else if ("downloading".equals(st)) {
+            pageItems.add(new GapItem(10));
+            pageItems.add(new UpdateCardItem(W, "downloading", S.updTag, S.updProgress));
+        } else if ("ready".equals(st)) {
+            pageItems.add(new GapItem(10));
+            pageItems.add(new UpdateCardItem(W, "ready", S.updTag, 100));
+            pageItems.add(new GapItem(6));
+            pageItems.add(new ButtonItem(W, "立即安装 " + S.updTag, "installUpdate", true, 0.82f));
+            pageItems.add(new GapItem(4));
+            pageItems.add(new TipItem(W, "安装时系统会弹出确认", 1));
+        } else if ("error".equals(st)) {
+            pageItems.add(new GapItem(10));
+            pageItems.add(new NoticeItem(W, "更新失败：" + (S.updErr == null || S.updErr.isEmpty() ? "请稍后重试" : S.updErr)));
+            pageItems.add(new GapItem(6));
+            pageItems.add(new ButtonItem(W, "重试检查更新", "checkUpdate", false, 0.72f));
+        } else if ("uptodate".equals(st)) {
+            pageItems.add(new GapItem(8));
+            pageItems.add(new TipItem(W, "已是最新版本 v" + ver, 1));
+            pageItems.add(new GapItem(4));
+            pageItems.add(new ButtonItem(W, "检查更新", "checkUpdate", false, 0.62f));
+        } else {
+            pageItems.add(new GapItem(8));
+            pageItems.add(new LinkItem(W, "检查更新 · 当前 v" + ver, "checkUpdate"));
+        }
     }
 
     void needTokenPage(String what) {
@@ -1249,6 +1288,10 @@ public class WatchView extends View {
                 if (host != null) host.refresh();
             } else if (action.startsWith("open:")) {
                 if (host != null) host.openUrl(action.substring(5));
+            } else if ("checkUpdate".equals(action)) {
+                if (host != null) host.checkUpdate(true);
+            } else if ("installUpdate".equals(action)) {
+                if (host != null) host.installUpdate();
             }
         } catch (Exception ignored) {
         }
@@ -1820,5 +1863,66 @@ public class WatchView extends View {
             h = t.h() + 10;
         }
         void draw(Canvas c, float y) { t.draw(c, 0, y + 4); }
+    }
+
+    /* ---------------- 自动更新内容块 ---------------- */
+
+    class UpdateCardItem extends Item {
+        String state, tag;
+        int progress;
+        Txt title, sub;
+
+        UpdateCardItem(int w, String state, String tag, int progress) {
+            super(w);
+            this.state = state == null ? "downloading" : state;
+            this.tag = tag == null ? "" : tag;
+            this.progress = Math.max(0, Math.min(100, progress));
+            boolean ready = "ready".equals(this.state);
+            int tw = ready ? w - 64 : w - 28;
+            String t1 = ready ? "新版本 " + this.tag + " 已下载" : "发现新版本 " + this.tag;
+            String t2 = ready ? "安装后重启应用即可生效" : "正在后台下载 " + this.progress + "%";
+            title = new Txt(t1, 16.5f, C_TEXT, true, 1, tw, 0);
+            sub = new Txt(t2, 12.5f, ready ? RGB_GREEN_L : C_DIM, false, 1, tw, 0);
+            h = ready ? 62 : 88;
+        }
+
+        void draw(Canvas c, float y) {
+            boolean ready = "ready".equals(state);
+            rr(c, 0, y, w, h, 14, fillPaint(ready ? 0x162EA043 : C_CARD));
+            rr(c, 0, y, w, h, 14, strokePaint(ready ? 0x552EA043 : C_LINE, 1f));
+            title.draw(c, 14, y + 13);
+            sub.draw(c, 14, y + 14 + title.h() + 4);
+            if (ready) {
+                float cx = w - 26, cy = y + h / 2f;
+                c.drawCircle(cx, cy, 12, fillPaint(withAlpha(RGB_GREEN, 0x33)));
+                c.drawCircle(cx, cy, 12, strokePaint(RGB_GREEN_L, 1.4f));
+                Paint cp = strokePaint(RGB_GREEN_L, 2.2f);
+                c.drawLine(cx - 5, cy, cx - 1.5f, cy + 4, cp);
+                c.drawLine(cx - 1.5f, cy + 4, cx + 5, cy - 4, cp);
+            } else {
+                float bx = 14, bw = w - 28, by = y + h - 18, bh = 6;
+                rr(c, bx, by, bw, bh, 3, fillPaint(0x1FFFFFFF));
+                if (progress > 0) {
+                    float fw = Math.max(bh, bw * progress / 100f);
+                    rr(c, bx, by, fw, bh, 3, fillPaint(RGB_GREEN_L));
+                }
+            }
+        }
+    }
+
+    class LinkItem extends Item {
+        String label, action;
+        LinkItem(int w, String label, String action) {
+            super(w);
+            this.label = label; this.action = action;
+            h = 28;
+        }
+        void draw(Canvas c, float y) {
+            float tw = strW(label, 13f, false);
+            float x = w / 2f - tw / 2f;
+            ctext(c, label, w / 2f, y + 13, 13f, RGB_BLUE, false);
+            c.drawLine(x, y + 21, x + tw, y + 21, strokePaint(0x6658A6FF, 1f));
+            hit(x - 12, y, tw + 24, h, action);
+        }
     }
 }

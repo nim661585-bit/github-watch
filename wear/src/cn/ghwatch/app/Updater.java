@@ -1,0 +1,359 @@
+package cn.ghwatch.app;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.os.Handler;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+
+/**
+ * 应用内自动更新：从 GitHub Release 读取最新版本，后台下载 APK 并校验 SHA-256。
+ * 只依赖公开 API（无需 Token），因此可以永久使用。
+ */
+public class Updater {
+
+    public static final String REPO = "nim661585-bit/github-watch";
+    /** 自动检查的最小间隔：6 小时 */
+    static final long AUTO_INTERVAL = 6L * 3600 * 1000;
+
+    public interface Listener {
+        /** 状态变化：刷新界面；toast 非空时弹一条轻提示 */
+        void onUpdate(State s, String toast);
+    }
+
+    private final Context ctx;
+    private final State S;
+    private final SharedPreferences sp;
+    private final ExecutorService pool;
+    private final Handler main;
+    private final Listener listener;
+
+    private boolean busy;
+    private String readyTag, readyPath;
+
+    public static class Rel {
+        public String tag = "", notes = "", url = "", name = "", digest = "";
+        public long size;
+    }
+
+    public Updater(Context ctx, State S, ExecutorService pool, Handler main, Listener listener) {
+        this.ctx = ctx.getApplicationContext();
+        this.S = S;
+        this.pool = pool;
+        this.main = main;
+        this.listener = listener;
+        this.sp = this.ctx.getSharedPreferences("ghw", Context.MODE_PRIVATE);
+        S.appVersion = currentVersion();
+    }
+
+    public String currentVersion() {
+        String v = "0.0.0";
+        try {
+            PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+            if (pi.versionName != null && !pi.versionName.isEmpty()) v = pi.versionName;
+        } catch (Exception ignored) {
+        }
+        return v;
+    }
+
+    /** 启动时恢复上次已下载、尚未安装的更新 */
+    public void restore() {
+        String tag = sp.getString("upd.tag", null);
+        String file = sp.getString("upd.file", null);
+        if (tag != null && file != null) {
+            File f = new File(file);
+            if (f.isFile() && f.length() > 0 && cmp(tag, S.appVersion) > 0) {
+                readyTag = tag;
+                readyPath = file;
+                S.updTag = tag;
+                S.updState = "ready";
+                S.updProgress = 100;
+            }
+        }
+    }
+
+    /** 启动时静默检查（6 小时一次）；发现新版本会自动在后台下载 */
+    public void autoCheck() {
+        if (busy) return;
+        String st = S.updState;
+        if (st != null && !"idle".equals(st) && !"uptodate".equals(st)) return;
+        long last = sp.getLong("upd.checkAt", 0);
+        if (System.currentTimeMillis() - last < AUTO_INTERVAL) return;
+        check(false);
+    }
+
+    /** 检查更新；manual=true 表示用户主动点击，会有明确反馈 */
+    public void check(final boolean manual) {
+        if (busy) return;
+        busy = true;
+        if (manual || !"ready".equals(S.updState)) {
+            S.updState = "checking";
+            S.updErr = null;
+        }
+        emit(null);
+        pool.execute(() -> {
+            Rel rel = null;
+            String err = null;
+            boolean uptodate = false;
+            try {
+                rel = fetchLatest();
+                if (rel == null || cmp(rel.tag, S.appVersion) <= 0) uptodate = true;
+            } catch (Exception e) {
+                err = e.getMessage() == null ? "网络不可用，请稍后重试" : e.getMessage();
+            }
+            final Rel frel = rel;
+            final String ferr = err;
+            final boolean fup = uptodate;
+            main.post(() -> {
+                sp.edit().putLong("upd.checkAt", System.currentTimeMillis()).apply();
+                if (ferr != null) {
+                    busy = false;
+                    boolean keepReady = "ready".equals(S.updState);
+                    if (!keepReady) {
+                        S.updState = "error";
+                        S.updErr = ferr;
+                    }
+                    emit(manual ? "检查更新失败：" + ferr : null);
+                    return;
+                }
+                if (fup || frel == null) {
+                    busy = false;
+                    // 已有下载好的更新时不要覆盖掉它
+                    if (!"ready".equals(S.updState)) S.updState = "uptodate";
+                    emit(manual ? "已是最新版本 v" + S.appVersion : null);
+                    return;
+                }
+                // 发现新版本：进入后台自动下载
+                S.updTag = frel.tag;
+                S.updNotes = frel.notes == null ? "" : frel.notes;
+                S.updErr = null;
+                S.updProgress = 0;
+                S.updSize = frel.size;
+                S.updState = "downloading";
+                emit(null);
+                startDownload(frel);
+            });
+        });
+    }
+
+    /** 下载好的安装包路径；没有则返回 null */
+    public String readyPath() {
+        return "ready".equals(S.updState) ? readyPath : null;
+    }
+
+    public String readyVersion() {
+        return readyTag;
+    }
+
+    /* ---------------- 网络 ---------------- */
+
+    private Rel fetchLatest() throws Exception {
+        HttpURLConnection c = null;
+        try {
+            URL u = new URL("https://api.github.com/repos/" + REPO + "/releases/latest");
+            c = (HttpURLConnection) u.openConnection();
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(15000);
+            c.setRequestProperty("Accept", "application/vnd.github+json");
+            c.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+            c.setRequestProperty("User-Agent", "GitHubWatch/" + S.appVersion + " (Android Wear)");
+            int code = c.getResponseCode();
+            String raw = readAll(code >= 400 ? c.getErrorStream() : c.getInputStream());
+            if (code == 404) return null; // 还没有发布过 Release
+            if (code >= 400) {
+                String m = "GitHub 返回 " + code;
+                try {
+                    String jm = new JSONObject(raw).optString("message", "");
+                    if (!jm.isEmpty()) m = jm;
+                } catch (Exception ignored) {
+                }
+                if (code == 403) m = "触发 GitHub 限流，请稍后再试";
+                throw new Exception(m);
+            }
+            JSONObject j = new JSONObject(raw);
+            Rel r = new Rel();
+            r.tag = j.optString("tag_name", "").trim();
+            r.notes = j.optString("body", "");
+            JSONArray assets = j.optJSONArray("assets");
+            if (assets != null) {
+                for (int i = 0; i < assets.length(); i++) {
+                    JSONObject a = assets.getJSONObject(i);
+                    String n = a.optString("name", "");
+                    if (n.toLowerCase(Locale.US).endsWith(".apk")) {
+                        r.name = n;
+                        r.url = a.optString("browser_download_url", "");
+                        r.size = a.optLong("size", 0);
+                        r.digest = a.optString("digest", "");
+                        break;
+                    }
+                }
+            }
+            if (r.tag.isEmpty() || r.url.isEmpty()) return null;
+            return r;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private static String readAll(InputStream is) throws Exception {
+        if (is == null) return "";
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line).append('\n');
+        }
+        return sb.toString();
+    }
+
+    private void startDownload(final Rel rel) {
+        pool.execute(() -> {
+            File dir = new File(ctx.getCacheDir(), "updates");
+            if (!dir.exists()) dir.mkdirs();
+            File tmp = new File(dir, "download.tmp");
+            File dst = new File(dir, "GitHubWatch-" + safe(rel.tag) + ".apk");
+            HttpURLConnection c = null;
+            String err = null;
+            try {
+                c = (HttpURLConnection) new URL(rel.url).openConnection();
+                c.setConnectTimeout(12000);
+                c.setReadTimeout(30000);
+                c.setInstanceFollowRedirects(true);
+                c.setRequestProperty("Accept", "application/octet-stream");
+                c.setRequestProperty("User-Agent", "GitHubWatch/" + S.appVersion + " (Android Wear)");
+                int code = c.getResponseCode();
+                if (code >= 400) throw new Exception("下载失败（HTTP " + code + "）");
+                long total = rel.size > 0 ? rel.size : c.getContentLengthLong();
+                MessageDigest md = MessageDigest.getInstance("SHA-256");
+                long got = 0;
+                int lastPct = -1;
+                try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        md.update(buf, 0, n);
+                        got += n;
+                        if (total > 0) {
+                            int pct = (int) Math.min(99, got * 100 / total);
+                            if (pct >= lastPct + 5) {
+                                lastPct = pct;
+                                postProgress(pct);
+                            }
+                        }
+                    }
+                }
+                if (got <= 0) throw new Exception("下载内容为空");
+                if (rel.digest != null && rel.digest.startsWith("sha256:")) {
+                    String calc = hex(md.digest());
+                    String want = rel.digest.substring(7).trim();
+                    if (!calc.equalsIgnoreCase(want)) throw new Exception("安装包校验失败，已丢弃");
+                }
+                // 清掉旧版本缓存
+                File[] olds = dir.listFiles();
+                if (olds != null) {
+                    for (File o : olds) if (!o.equals(dst) && !o.equals(tmp)) o.delete();
+                }
+                if (dst.exists()) dst.delete();
+                if (!tmp.renameTo(dst)) throw new Exception("保存安装包失败");
+                final String fdst = dst.getAbsolutePath();
+                main.post(() -> finishDownload(rel.tag, fdst));
+            } catch (Exception e) {
+                if (tmp.exists()) tmp.delete();
+                err = e.getMessage() == null ? "下载失败" : e.getMessage();
+                final String fe = err;
+                main.post(() -> finishError(fe));
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        });
+    }
+
+    private void postProgress(final int pct) {
+        main.post(() -> {
+            if (!"downloading".equals(S.updState)) return;
+            S.updProgress = pct;
+            if (listener != null) listener.onUpdate(S, null);
+        });
+    }
+
+    private void finishDownload(String tag, String path) {
+        busy = false;
+        readyTag = tag;
+        readyPath = path;
+        S.updTag = tag;
+        S.updProgress = 100;
+        S.updErr = null;
+        S.updState = "ready";
+        sp.edit().putString("upd.tag", tag).putString("upd.file", path).apply();
+        if (listener != null) listener.onUpdate(S, "新版本 " + tag + " 已下载，可在概览安装");
+    }
+
+    private void finishError(String err) {
+        busy = false;
+        S.updState = "error";
+        S.updErr = err;
+        if (listener != null) listener.onUpdate(S, null);
+    }
+
+    private void emit(final String toast) {
+        main.post(() -> {
+            if (listener != null) listener.onUpdate(S, toast);
+        });
+    }
+
+    /* ---------------- 工具 ---------------- */
+
+    private static String safe(String s) {
+        if (s == null) return "update";
+        String t = s.replaceAll("[^A-Za-z0-9._-]", "_");
+        return t.isEmpty() ? "update" : t;
+    }
+
+    private static String hex(byte[] b) {
+        StringBuilder sb = new StringBuilder(b.length * 2);
+        for (byte x : b) sb.append(String.format(Locale.US, "%02x", x & 0xff));
+        return sb.toString();
+    }
+
+    /** 比较版本号（忽略前缀 v 与非数字后缀），返回值意义同 compareTo */
+    public static int cmp(String a, String b) {
+        int[] x = nums(a), y = nums(b);
+        for (int i = 0; i < 3; i++) {
+            if (x[i] != y[i]) return x[i] < y[i] ? -1 : 1;
+        }
+        return 0;
+    }
+
+    private static int[] nums(String s) {
+        int[] r = new int[]{0, 0, 0};
+        if (s == null) return r;
+        s = s.trim();
+        if (s.startsWith("v") || s.startsWith("V")) s = s.substring(1);
+        String[] p = s.split("[^0-9]+");
+        int k = 0;
+        for (String q : p) {
+            if (q.isEmpty() || k >= 3) continue;
+            try {
+                r[k++] = Integer.parseInt(q);
+            } catch (Exception e) {
+                k++;
+            }
+        }
+        return r;
+    }
+}

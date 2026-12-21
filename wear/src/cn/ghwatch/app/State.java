@@ -18,4 +18,13 @@ public class State {
     public int tabExplore;       // 0..1
     public String gate = "token"; // token | public
     public String gateMsg = "";
+
+    /* ---- 应用内自动更新 ---- */
+    public String appVersion = "2.0.0";
+    public String updState = "idle"; // idle | checking | uptodate | downloading | ready | error
+    public String updTag = "";
+    public String updNotes = "";
+    public String updErr = "";
+    public int updProgress = 0;
+    public long updSize = 0;
 }

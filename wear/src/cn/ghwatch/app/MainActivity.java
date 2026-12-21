@@ -1,13 +1,19 @@
 package cn.ghwatch.app;
 
 import android.app.Activity;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageInstaller;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -20,6 +26,10 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -30,13 +40,40 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity implements WatchView.Host {
 
     private static final int BG = 0xFF070A0E;
+    private static final String ACTION_INSTALL_RESULT = "cn.ghwatch.app.INSTALL_RESULT";
 
     private State S;
     private WatchView view;
     private EditText input;
     private Store store;
+    private Updater updater;
+    private boolean pendingInstall;
+    private boolean receiverOn;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService pool = Executors.newFixedThreadPool(3);
+
+    private final BroadcastReceiver installReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+            if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+                if (confirm != null) {
+                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    try {
+                        startActivity(confirm);
+                    } catch (Exception e) {
+                        view.showToast("无法启动安装确认");
+                    }
+                }
+            } else if (status == PackageInstaller.STATUS_SUCCESS) {
+                view.showToast("安装完成");
+            } else {
+                String msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                view.showToast("安装未完成" + (msg == null || msg.isEmpty() ? "" : "：" + msg));
+            }
+        }
+    };
 
     private int lastL = -1, lastT = -1, lastR = -1, lastB = -1;
 
@@ -75,6 +112,17 @@ public class MainActivity extends Activity implements WatchView.Host {
         input.setVisibility(View.GONE);
         root.addView(input, new FrameLayout.LayoutParams(0, 0));
         setContentView(root);
+
+        // 应用内自动更新：监听安装结果 + 恢复已下载的更新
+        IntentFilter rf = new IntentFilter(ACTION_INSTALL_RESULT);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(installReceiver, rf, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(installReceiver, rf);
+        receiverOn = true;
+        updater = new Updater(this, S, pool, main, (s, toast) -> {
+            if (view != null) view.rebuild();
+            if (toast != null && !toast.isEmpty() && view != null) view.showToast(toast);
+        });
+        updater.restore();
 
         // 恢复上次的会话
         String mode = store.getMode();
@@ -120,6 +168,7 @@ public class MainActivity extends Activity implements WatchView.Host {
         view.rebuild();
 
         if ("token".equals(S.mode) || "public".equals(S.mode)) refresh(true);
+        updater.autoCheck();
         main.post(ticker);
     }
 
@@ -475,6 +524,73 @@ public class MainActivity extends Activity implements WatchView.Host {
         view.showToast(msg);
     }
 
+    /* ================= 应用内自动更新 ================= */
+
+    @Override
+    public void checkUpdate(boolean manual) {
+        if ("demo".equals(S.mode) && manual) view.showToast("演示模式也会检查更新");
+        updater.check(manual);
+    }
+
+    @Override
+    public void installUpdate() {
+        final String path = updater.readyPath();
+        if (path == null) {
+            view.showToast("没有可安装的更新");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingInstall = true;
+            view.showToast("请允许安装未知应用后返回");
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Exception e) {
+                pendingInstall = false;
+                view.showToast("无法打开安装权限设置");
+            }
+            return;
+        }
+        doInstall(path);
+    }
+
+    /** 通过系统 PackageInstaller 安装已下载的 APK（会弹出系统确认） */
+    private void doInstall(final String path) {
+        final PackageInstaller installer = getPackageManager().getPackageInstaller();
+        view.showToast("正在准备安装…");
+        pool.execute(() -> {
+            String err = null;
+            try {
+                File f = new File(path);
+                if (!f.isFile() || f.length() <= 0) throw new Exception("安装包不存在");
+                PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(
+                        PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                p.setSize(f.length());
+                int id = installer.createSession(p);
+                try (PackageInstaller.Session session = installer.openSession(id)) {
+                    try (InputStream in = new FileInputStream(f);
+                         OutputStream out = session.openWrite("base.apk", 0, f.length())) {
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        session.fsync(out);
+                    }
+                    int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                    if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
+                    PendingIntent pi = PendingIntent.getBroadcast(MainActivity.this, id,
+                            new Intent(ACTION_INSTALL_RESULT).setPackage(getPackageName()), flags);
+                    session.commit(pi.getIntentSender());
+                }
+            } catch (Exception e) {
+                err = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            }
+            if (err != null) {
+                final String fe = err;
+                main.post(() -> view.showToast("安装失败：" + fe));
+            }
+        });
+    }
+
     /* ================= 输入框辅助 ================= */
 
     private void applyInputKind(String gate) {
@@ -514,12 +630,31 @@ public class MainActivity extends Activity implements WatchView.Host {
         main.removeCallbacks(ticker);
         main.post(ticker);
         view.invalidate();
+        if (updater != null) {
+            if (pendingInstall && getPackageManager().canRequestPackageInstalls()) {
+                pendingInstall = false;
+                String p = updater.readyPath();
+                if (p != null) doInstall(p);
+            } else {
+                updater.autoCheck();
+            }
+        }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         main.removeCallbacks(ticker);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (receiverOn) {
+            try { unregisterReceiver(installReceiver); } catch (Exception ignored) { }
+            receiverOn = false;
+        }
+        pool.shutdownNow();
     }
 
     @Override

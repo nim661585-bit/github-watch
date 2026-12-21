@@ -9,12 +9,17 @@
 
 ![原生界面预览](wear/preview-grid.png)
 
-## 仓库与自动发布
+## 仓库与永久自动发布
 
 - 仓库：https://github.com/nim661585-bit/github-watch
 - Releases（APK 下载）：https://github.com/nim661585-bit/github-watch/releases
-- 自动化：每次推送到 `main` 且改动 `wear/**`、`android/**` 或工作流本身时，GitHub Actions 会按 `wear/build.sh` 重新构建 APK，并自动创建或更新 `v<VER_NAME>` 对应的 Release 附件（见 `.github/workflows/release.yml`）。
-- 发新版：修改 `wear/build.sh` 顶部的 `VER_NAME` / `VER_CODE` 后提交推送即可，无需手动打包上传。
+- **不依赖任何个人令牌**：发布全程使用 GitHub Actions 每次运行自动签发的内置 `GITHUB_TOKEN`，不会过期，也不需要每年重新申请 PAT。
+- **触发方式**：推送到 `main`（改动 `wear/**`、`android/**`、`scripts/**` 或工作流本身）、每周一 03:00 UTC 定时巡检、或在 Actions 页面手动 `Run workflow`（可勾选强制重发当前版本）。
+- **自动定版本**（`scripts/next-release.sh`）：
+  - 源码（`wear/src`、`wear/res`、`AndroidManifest.xml`、`build.sh`）相对最新 tag 有改动 → 自动把补丁号 +1、`VER_CODE` +1，提交 `chore(release): vX.Y.Z` 回 `main`，再构建并发布新 Release；
+  - `wear/build.sh` 里手动把 `VER_NAME` 改成新 minor/major（对应 tag 不存在）→ 按你写的版本发布；
+  - 只改了文档等非源码文件 → 跳过构建，不产生空版本。
+- 工作流：`.github/workflows/release.yml`，产物挂在 `vX.Y.Z` Release 的 `GitHubWatch-X.Y.Z.apk`。
 
 ## 在线下载
 
@@ -33,8 +38,8 @@
 | 包名 | `cn.ghwatch.app`（与 1.x 相同，可直接覆盖升级） |
 | 版本 | 2.0.0（versionCode 2） |
 | 兼容 | Android 8.0+ / Wear OS 2+（minSdk 26），targetSdk 34 |
-| 权限 | 仅 `INTERNET` |
-| 体积 | 109 KB，无 assets/www，无 WebView |
+| 权限 | `INTERNET`、`REQUEST_INSTALL_PACKAGES`（仅用于安装自身更新） |
+| 体积 | 约 115 KB，无 assets/www，无 WebView |
 | 签名 | v1 + v2 + v3，本地测试密钥 `wear/keystore.jks` |
 
 **安装**
@@ -61,6 +66,13 @@ adb shell am start -n cn.ghwatch.app/.MainActivity --es token ghp_xxxxxxxx
 ```
 
 Token 只保存在手表本机的 `SharedPreferences` 里，应用直接向 `api.github.com` 发 HTTPS 请求，不经过任何中间服务器。
+
+**应用内自动更新（永久可用）**
+
+- 不需要 Token：直接读取公开的 `GET /repos/nim661585-bit/github-watch/releases/latest`，所以未登录、演示模式也能检查。
+- 启动时自动检查（6 小时内不重复；概览页底部「检查更新」可手动触发），发现比当前 `versionName` 更新的版本后，自动在后台把 Release 里的 APK 下载到应用缓存目录，并用 Release 提供的 `sha256` 摘要校验，摘要不符直接丢弃。
+- 下载完成后概览页出现「新版本 vX.Y.Z 已下载」卡片和「立即安装」按钮，点击后调用系统 `PackageInstaller` 弹出安装确认；首次会引导到系统「允许安装未知应用」页面，授权返回后自动继续安装。装完直接覆盖升级，本地登录态与缓存保留。
+- 更新包与安装逻辑在 `Updater.java` / `MainActivity.java`，只看 GitHub Release，不依赖任何自己的服务器或会过期的密钥。
 
 **需要的权限**
 
@@ -118,11 +130,14 @@ github-watch/
 │  │  ├─ Models.java          数据模型 + 缓存 JSON 序列化
 │  │  ├─ Demo.java            内置演示数据（含近半年贡献日历）
 │  │  ├─ Store.java           SharedPreferences 存储
-│  │  └─ State.java           运行状态
+│  │  ├─ Updater.java         应用内自动更新：检查 Release、下载并校验 SHA-256
+│  │  └─ State.java           运行状态（含更新状态与当前版本号）
 │  ├─ res/                    主题、颜色、字符串、自适应图标
 │  ├─ build.sh                一键构建脚本（无 Gradle）
 │  ├─ keystore.jks            本地测试签名密钥
 │  └─ preview-grid.png        原生界面渲染预览
+├─ scripts/next-release.sh    CI 版本计算：自动递增补丁号并提交回 main
+├─ .github/workflows/release.yml  永久自动构建发布 + 每周巡检 + 手动触发
 ├─ dist/GitHubWatch-2.0.0.apk 当前原生安装包
 ├─ legacy-webview/            旧版 WebView 壳 APK（1.0.0，已不推荐）
 ├─ index.html / styles.css / app.js / manifest.webmanifest / sw.js / icons/   网页版（PWA）
@@ -133,8 +148,10 @@ github-watch/
 
 - 原生界面：沙箱没有 KVM，跑不了 Android 模拟器，所以另外用 AWT 垫片实现了最小 Android 图形层，在桌面 JVM 上真实渲染 `WatchView`，逐页检查了概览 / 通知 / 待办 / 贡献 / 动态 / 我的库 / 三类浮层 / 登录页（含报错态、公开只读态），并模拟点击和拖动验证了切页、滚动、打开/关闭浮层
 - 数据层：用本地模拟的 GitHub 服务（含 GraphQL 贡献日历、搜索、通知、事件、Star、仓库）跑通了 Token 模式全链路解析，以及 `markRead`、`markAllRead`、`fetchBody`；同时用真实 `api.github.com` 验证了公开模式请求与 401 处理
+- 自动更新：用 AWT 垫片渲染了概览页的 6 种更新状态（待检查 / 检查中 / 下载进度 / 已下载可安装 / 失败重试 / 已是最新）逐张检查排版；给 `Updater` 写了 JVM 测试，覆盖版本号比较、真实访问 GitHub Release、下载 APK 并校验 SHA-256、重启后恢复已下载更新、已是最新提示
+- 发布脚本：在带裸仓库的临时克隆里实测了源码改动自动升补丁号、仅文档改动跳过、`FORCE` 强制重发、手动改 minor 版本、跳过已占用 tag 等场景
 - 安装包：`aapt2 badging` 确认包名 / 版本 / 权限 / 启动 Activity 正确，dex 中无任何 `WebView` 引用、包内无 assets 资源，`apksigner verify` 签名校验通过
-- 尚未做的是真机点击验证：实际输入法粘贴、系统浏览器跳转、表冠灵敏度这几项依赖真机手感，装到手表后如果遇到问题告诉我现象即可调整
+- 尚未做的是真机点击验证：实际输入法粘贴、系统浏览器跳转、表冠灵敏度、系统安装确认弹窗这几项依赖真机，装到手表后如果遇到问题告诉我现象即可调整
 
 ## 已知边界
 
