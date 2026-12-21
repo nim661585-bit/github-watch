@@ -16,6 +16,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
@@ -175,6 +176,15 @@ public class Updater {
             int code = c.getResponseCode();
             String raw = readAll(code >= 400 ? c.getErrorStream() : c.getInputStream());
             if (code == 404) return null; // 还没有发布过 Release
+            if (code == 403 || code == 429) {
+                // 匿名 API 限额用尽时，退回到 github.com/releases/latest 的 302 跳转（不占 API 配额）
+                try {
+                    Rel fb = fetchLatestFallback();
+                    if (fb != null) return fb;
+                } catch (Exception ignored) {
+                }
+                throw new Exception("触发 GitHub 限流，请稍后再试");
+            }
             if (code >= 400) {
                 String m = "GitHub 返回 " + code;
                 try {
@@ -182,7 +192,6 @@ public class Updater {
                     if (!jm.isEmpty()) m = jm;
                 } catch (Exception ignored) {
                 }
-                if (code == 403) m = "触发 GitHub 限流，请稍后再试";
                 throw new Exception(m);
             }
             JSONObject j = new JSONObject(raw);
@@ -204,6 +213,42 @@ public class Updater {
                 }
             }
             if (r.tag.isEmpty() || r.url.isEmpty()) return null;
+            return r;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /**
+     * 备用通道：请求 github.com/<repo>/releases/latest，读取 302 Location 得到 tag，
+     * 再拼出固定命名的 APK 下载地址。不占用 API 配额，因此不会受匿名限流影响。
+     */
+    private Rel fetchLatestFallback() throws Exception {
+        HttpURLConnection c = null;
+        try {
+            URL u = new URL("https://github.com/" + REPO + "/releases/latest");
+            c = (HttpURLConnection) u.openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(15000);
+            c.setRequestProperty("User-Agent", "GitHubWatch/" + S.appVersion + " (Android Wear)");
+            c.setRequestProperty("Accept", "text/html");
+            c.getResponseCode();
+            String loc = c.getHeaderField("Location");
+            if (loc == null || !loc.contains("/releases/tag/")) return null;
+            String tag = loc.substring(loc.indexOf("/releases/tag/") + "/releases/tag/".length());
+            int cut = tag.length();
+            for (char ch : new char[]{'?', '#', '/'}) {
+                int i = tag.indexOf(ch);
+                if (i >= 0 && i < cut) cut = i;
+            }
+            tag = URLDecoder.decode(tag.substring(0, cut), "UTF-8").trim();
+            if (tag.isEmpty()) return null;
+            String ver = (tag.startsWith("v") || tag.startsWith("V")) ? tag.substring(1) : tag;
+            Rel r = new Rel();
+            r.tag = tag;
+            r.name = "GitHubWatch-" + ver + ".apk";
+            r.url = "https://github.com/" + REPO + "/releases/download/" + tag + "/" + r.name;
             return r;
         } finally {
             if (c != null) c.disconnect();
