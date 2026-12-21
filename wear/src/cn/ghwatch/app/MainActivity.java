@@ -1,0 +1,530 @@
+package cn.ghwatch.app;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.Toast;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * 原生 Wear OS 入口：单 Activity + 自绘 WatchView。
+ * 不加载任何网页资源（无 WebView、无 assets/www），数据由 Api 直连 api.github.com。
+ */
+public class MainActivity extends Activity implements WatchView.Host {
+
+    private static final int BG = 0xFF070A0E;
+
+    private State S;
+    private WatchView view;
+    private EditText input;
+    private Store store;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService pool = Executors.newFixedThreadPool(3);
+
+    private int lastL = -1, lastT = -1, lastR = -1, lastB = -1;
+
+    private final Runnable ticker = new Runnable() {
+        @Override
+        public void run() {
+            if (view != null) view.invalidate();
+            main.postDelayed(this, 15000);
+            if (S != null && !S.loading && S.fetchedAt > 0 && ("token".equals(S.mode) || "public".equals(S.mode))
+                    && System.currentTimeMillis() - S.fetchedAt > 120000) {
+                refresh(true);
+            }
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        Window win = getWindow();
+        win.setStatusBarColor(BG);
+        win.setNavigationBarColor(BG);
+        win.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        S = new State();
+        store = new Store(this);
+
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(BG);
+
+        view = new WatchView(this, S);
+        view.setHost(this);
+        root.addView(view, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+
+        input = buildInput();
+        input.setVisibility(View.GONE);
+        root.addView(input, new FrameLayout.LayoutParams(0, 0));
+        setContentView(root);
+
+        // 恢复上次的会话
+        String mode = store.getMode();
+        String token = store.getToken();
+        String login = store.getLogin();
+        if ("demo".equals(mode)) {
+            S.mode = "demo";
+            S.data = Demo.data();
+            S.fetchedAt = System.currentTimeMillis();
+        } else if ("token".equals(mode) && token != null && !token.isEmpty()) {
+            S.mode = "token";
+            S.token = token;
+            S.login = login;
+            Store.Cached c = store.loadCache("token");
+            if (c != null && c.data != null) {
+                S.data = c.data;
+                S.fetchedAt = c.at;
+                if (c.login != null && !c.login.isEmpty()) S.login = c.login;
+            }
+        } else if ("public".equals(mode) && login != null && !login.isEmpty()) {
+            S.mode = "public";
+            S.login = login;
+            Store.Cached c = store.loadCache("public");
+            if (c != null && c.data != null) {
+                S.data = c.data;
+                S.fetchedAt = c.at;
+            }
+        }
+
+        // 支持通过 adb 注入 Token：am start ... --es token ghp_xxx
+        String extra = getIntent() == null ? null : getIntent().getStringExtra("token");
+        if (extra != null && extra.trim().matches("^(gh[pousr]_|github_pat_).+")) {
+            S.token = extra.trim();
+            S.mode = "token";
+            S.login = null;
+            S.data = new Models.Data();
+            store.putString("token", S.token);
+            store.putString("mode", "token");
+            store.remove("login");
+            store.remove("cache.token");
+        }
+
+        view.rebuild();
+
+        if ("token".equals(S.mode) || "public".equals(S.mode)) refresh(true);
+        main.post(ticker);
+    }
+
+    private EditText buildInput() {
+        EditText e = new EditText(this);
+        float d = getResources().getDisplayMetrics().density;
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(0xFF0F151D);
+        gd.setCornerRadius(12 * d);
+        gd.setStroke(Math.round(1 * d), 0xFF2B3644);
+        e.setBackground(gd);
+        e.setTextColor(0xFFE6EDF3);
+        e.setHintTextColor(0xFF5A6470);
+        e.setSingleLine(true);
+        e.setGravity(Gravity.CENTER_VERTICAL);
+        e.setPadding(0, 0, 0, 0);
+        e.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        e.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
+            @Override public void afterTextChanged(Editable s) {
+                if (view != null) view.invalidate();
+            }
+        });
+        e.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO
+                    || actionId == EditorInfo.IME_ACTION_SEND) {
+                connect();
+                return true;
+            }
+            return false;
+        });
+        return e;
+    }
+
+    /* ================= WatchView.Host ================= */
+
+    @Override
+    public void onInputRect(float l, float t, float r, float b, boolean visible) {
+        if (!visible) {
+            if (input.getVisibility() != View.GONE) {
+                input.setVisibility(View.GONE);
+                lastL = -1;
+                if (input.hasFocus()) {
+                    input.clearFocus();
+                    hideIme();
+                }
+            }
+            return;
+        }
+        int L = Math.round(l), T = Math.round(t), R = Math.round(r), B = Math.round(b);
+        if (L == lastL && T == lastT && R == lastR && B == lastB && input.getVisibility() == View.VISIBLE) return;
+        lastL = L; lastT = T; lastR = R; lastB = B;
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Math.max(0, R - L), Math.max(0, B - T));
+        lp.leftMargin = L;
+        lp.topMargin = T;
+        input.setLayoutParams(lp);
+        float h = Math.max(1, B - T);
+        input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, h * 0.40f);
+        int padH = Math.round(h * 0.30f);
+        input.setPadding(padH, 0, padH, 0);
+        if (input.getVisibility() != View.VISIBLE) input.setVisibility(View.VISIBLE);
+    }
+
+    @Override
+    public boolean hasInputText() {
+        return input != null && input.getText() != null && input.getText().length() > 0;
+    }
+
+    @Override
+    public void refresh() {
+        refresh(false);
+    }
+
+    private void refresh(final boolean quiet) {
+        if (S.mode == null || "demo".equals(S.mode)) {
+            if ("demo".equals(S.mode)) view.showToast("演示数据");
+            return;
+        }
+        if (S.loading) return;
+        S.loading = true;
+        S.loadErr = null;
+        view.rebuild();
+
+        final String mode = S.mode;
+        final String token = S.token;
+        final String login = S.login;
+        pool.execute(() -> {
+            Api.LoadResult res = null;
+            Api.HttpErr err = null;
+            try {
+                res = Api.load(mode, token, login);
+            } catch (Api.HttpErr e) {
+                err = e;
+            } catch (Exception e) {
+                err = new Api.HttpErr(0, "加载失败：" + e.getMessage());
+            }
+            final Api.LoadResult fr = res;
+            final Api.HttpErr fe = err;
+            main.post(() -> onLoaded(quiet, mode, fr, fe));
+        });
+    }
+
+    private void onLoaded(boolean quiet, String mode, Api.LoadResult res, Api.HttpErr err) {
+        S.loading = false;
+        if (err != null) {
+            if (err.status == 401 || ("public".equals(mode) && err.status == 404)) {
+                failAuth(err.status == 404 ? "找不到该用户，请检查用户名。" : "Token 无效或已过期，请重新生成后填入。");
+                return;
+            }
+            S.loadErr = err.getMessage();
+            S.loading = false;
+            view.rebuild();
+            if (!quiet) view.showToast(err.getMessage());
+            return;
+        }
+        if (res != null && res.anyAuthError) {
+            failAuth("Token 权限不足或已失效，请确认勾选了 repo 与 notifications。");
+            return;
+        }
+        if (res != null) {
+            S.data = res.data;
+            S.errors = res.errors;
+            if (S.data.user != null && S.data.user.login != null && !S.data.user.login.isEmpty()) {
+                S.login = S.data.user.login;
+            }
+            S.fetchedAt = System.currentTimeMillis();
+            S.loadErr = null;
+            store.saveCache(mode, S.login, S.data, S.fetchedAt);
+            view.closeSheet();
+            view.rebuild();
+            if (!quiet) view.showToast("已同步");
+        }
+    }
+
+    private void failAuth(String msg) {
+        S.mode = null;
+        S.token = null;
+        S.login = null;
+        S.data = new Models.Data();
+        S.errors.clear();
+        S.gate = "token";
+        S.gateMsg = msg;
+        S.loading = false;
+        store.remove("token");
+        store.remove("mode");
+        store.remove("login");
+        clearInput();
+        applyInputKind("token");
+        view.rebuild();
+    }
+
+    @Override
+    public void connect() {
+        String v = input.getText() == null ? "" : input.getText().toString().trim();
+        if (v.isEmpty()) {
+            S.gateMsg = "token".equals(S.gate) ? "请先粘贴 Token" : "请先输入用户名";
+            view.rebuild();
+            return;
+        }
+        if ("token".equals(S.gate)) {
+            if (!v.matches("^(gh[pousr]_|github_pat_).+")) {
+                S.gateMsg = "看起来不像 GitHub Token，应以 ghp_ / gho_ / github_pat_ 开头";
+                view.rebuild();
+                return;
+            }
+            S.token = v;
+            S.mode = "token";
+            S.login = null;
+            S.gateMsg = "";
+            store.putString("token", v);
+            store.putString("mode", "token");
+            store.remove("login");
+            store.remove("cache.token");
+        } else {
+            if (!v.matches("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")) {
+                S.gateMsg = "用户名格式不正确";
+                view.rebuild();
+                return;
+            }
+            S.token = null;
+            S.login = v;
+            S.mode = "public";
+            S.gateMsg = "";
+            store.putString("mode", "public");
+            store.putString("login", v);
+            store.remove("token");
+            store.remove("cache.public");
+        }
+        S.data = new Models.Data();
+        S.errors.clear();
+        S.loadErr = null;
+        S.page = 0;
+        S.tabTask = 0;
+        S.tabExplore = 0;
+        S.fetchedAt = 0;
+        clearFocusAndIme();
+        view.rebuild();
+        refresh(true);
+    }
+
+    @Override
+    public void setDemo() {
+        S.mode = "demo";
+        S.token = null;
+        S.login = null;
+        S.gateMsg = "";
+        S.loadErr = null;
+        S.loading = false;
+        S.data = Demo.data();
+        S.errors.clear();
+        S.fetchedAt = System.currentTimeMillis();
+        S.page = 0;
+        store.putString("mode", "demo");
+        store.remove("token");
+        store.remove("login");
+        clearFocusAndIme();
+        view.rebuild();
+        view.showToast("演示数据已载入");
+    }
+
+    @Override
+    public void markRead(final int i) {
+        if (i < 0 || i >= S.data.notifs.size()) return;
+        final Models.Notif n = S.data.notifs.get(i);
+        if ("demo".equals(S.mode)) {
+            n.unread = false;
+            view.closeSheet();
+            view.rebuild();
+            view.showToast("已标为已读（演示）");
+            return;
+        }
+        final String token = S.token;
+        pool.execute(() -> {
+            String err = null;
+            try {
+                Api.markRead(token, n.id);
+            } catch (Exception e) {
+                err = e.getMessage();
+            }
+            final String fe = err;
+            main.post(() -> {
+                if (fe != null) {
+                    view.showToast(fe);
+                } else {
+                    n.unread = false;
+                    view.closeSheet();
+                    view.rebuild();
+                    view.showToast("已标为已读");
+                }
+            });
+        });
+    }
+
+    @Override
+    public void markAllRead() {
+        if ("demo".equals(S.mode)) {
+            for (Models.Notif n : S.data.notifs) n.unread = false;
+            view.rebuild();
+            view.showToast("已全部已读（演示）");
+            return;
+        }
+        final String token = S.token;
+        pool.execute(() -> {
+            String err = null;
+            try {
+                Api.markAllRead(token);
+            } catch (Exception e) {
+                err = e.getMessage();
+            }
+            final String fe = err;
+            main.post(() -> {
+                if (fe != null) {
+                    view.showToast(fe);
+                } else {
+                    for (Models.Notif n : S.data.notifs) n.unread = false;
+                    view.rebuild();
+                    view.showToast("全部已读");
+                }
+            });
+        });
+    }
+
+    @Override
+    public void loadBody(final String key, final int i) {
+        final java.util.List<Models.Task> list = S.data.tasks(key);
+        if (i < 0 || i >= list.size()) return;
+        final Models.Task t = list.get(i);
+        if (!"token".equals(S.mode)) {
+            t.bodyLoading = false;
+            return;
+        }
+        final String token = S.token;
+        pool.execute(() -> {
+            String body = "";
+            try {
+                body = Api.fetchBody(token, t.repo, t.number);
+            } catch (Exception ignored) {
+            }
+            final String fb = body;
+            main.post(() -> {
+                t.body = fb == null ? "" : fb;
+                t.bodyLoaded = true;
+                t.bodyLoading = false;
+                view.onBodyLoaded(key, i);
+            });
+        });
+    }
+
+    @Override
+    public void openUrl(String url) {
+        if (url == null || url.isEmpty()) return;
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            view.showToast("没有可用的浏览器");
+        }
+    }
+
+    @Override
+    public void gateSwitch() {
+        S.gate = "token".equals(S.gate) ? "public" : "token";
+        S.gateMsg = "";
+        S.loading = false;
+        clearInput();
+        applyInputKind(S.gate);
+        view.rebuild();
+    }
+
+    @Override
+    public void goTokenGate() {
+        S.mode = null;
+        S.token = null;
+        S.login = null;
+        S.data = new Models.Data();
+        S.errors.clear();
+        S.gate = "token";
+        S.gateMsg = "";
+        S.loading = false;
+        store.remove("token");
+        store.remove("mode");
+        store.remove("login");
+        clearInput();
+        applyInputKind("token");
+        view.rebuild();
+    }
+
+    @Override
+    public void toast(String msg) {
+        view.showToast(msg);
+    }
+
+    /* ================= 输入框辅助 ================= */
+
+    private void applyInputKind(String gate) {
+        if ("token".equals(gate)) {
+            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        } else {
+            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        }
+        input.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+    }
+
+    private void clearInput() {
+        if (input != null) input.setText("");
+    }
+
+    private void clearFocusAndIme() {
+        if (input != null && input.hasFocus()) {
+            input.clearFocus();
+            hideIme();
+        }
+    }
+
+    private void hideIme() {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /* ================= 生命周期 ================= */
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        main.removeCallbacks(ticker);
+        main.post(ticker);
+        view.invalidate();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        main.removeCallbacks(ticker);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (view != null && view.handleBack()) return;
+        super.onBackPressed();
+    }
+}

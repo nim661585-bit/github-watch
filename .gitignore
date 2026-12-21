@@ -1,0 +1,8 @@
+# 构建中间产物
+android/build/
+wear/build/
+dist/*.idsig
+
+# 本地环境
+.DS_Store
+*.log

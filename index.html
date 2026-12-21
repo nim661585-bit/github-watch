@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="description" content="GitHub 手表端：在小屏上查看通知、PR/Issue 待办、贡献热力图与仓库动态">
+<title>GitHub 手表端</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="ambient" aria-hidden="true"></div>
+
+<main class="stage" id="stage">
+  <div class="watch-scale" id="scale">
+    <div class="watch">
+      <div class="crown" id="crown" title="拖动表冠滚动内容" aria-hidden="true"></div>
+      <div class="side" aria-hidden="true"></div>
+      <div class="face" id="face">
+        <div class="glass" aria-hidden="true"></div>
+        <div class="topbar" id="topbar"></div>
+        <section class="content" id="view"></section>
+        <nav class="dots" id="dots" aria-label="页面指示"></nav>
+        <div class="sheet" id="sheet"></div>
+        <div class="toast" id="toast"></div>
+      </div>
+    </div>
+  </div>
+  <p class="hint">左右滑动切换 · 点圆点直达 · 拖动右侧表冠滚动</p>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>
