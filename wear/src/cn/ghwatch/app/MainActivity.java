@@ -3,6 +3,8 @@ package cn.ghwatch.app;
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -488,6 +490,29 @@ public class MainActivity extends Activity implements WatchView.Host {
             startActivity(i);
         } catch (Exception e) {
             view.showToast("没有可用的浏览器");
+        }
+    }
+
+    @Override
+    public void openLanzou() {
+        final String url = Updater.LANZOU_FOLDER_URL;
+        final String pwd = Updater.LANZOU_FOLDER_PWD;
+        // 链接和提取码一起写进剪贴板，手表上没有浏览器时也能粘贴到手机/电脑打开
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("GitHubWatch",
+                        "GitHub 手表端蓝奏云下载（全部版本）：" + url + " 提取码：" + pwd));
+            }
+        } catch (Exception ignored) {
+        }
+        view.showToast("蓝奏云提取码 " + pwd + "，链接已复制");
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            view.showToast("无可用浏览器，链接和提取码已复制到剪贴板");
         }
     }
 

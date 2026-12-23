@@ -49,6 +49,7 @@ public class WatchView extends View {
         /* 应用内自动更新 */
         void checkUpdate(boolean manual);
         void installUpdate();
+        void openLanzou();
     }
 
     /* ---------------- 调色板（对齐网页端 GitHub 深色） ---------------- */
@@ -695,6 +696,9 @@ public class WatchView extends View {
             pageItems.add(new GapItem(8));
             pageItems.add(new LinkItem(W, "检查更新 · 当前 v" + ver, "checkUpdate"));
         }
+        // 蓝奏云备用下载（全部版本安装包集中在同一文件夹，带提取码）
+        pageItems.add(new GapItem(8));
+        pageItems.add(new LinkItem(W, "蓝奏云备用下载 · 提取码 " + Updater.LANZOU_FOLDER_PWD, "lanzou"));
     }
 
     void needTokenPage(String what) {
@@ -879,6 +883,8 @@ public class WatchView extends View {
         gateItems.add(new ButtonItem(W, tok ? "连接 GitHub" : "只读进入", "connect", true, 0.86f));
         gateItems.add(new GapItem(7));
         gateItems.add(new DualButtonItem(W, tok ? "改用公开只读" : "改用 Token 登录", "gateswitch", "看演示数据", "demo"));
+        gateItems.add(new GapItem(7));
+        gateItems.add(new ButtonItem(W, "蓝奏云备用下载 · 提取码 " + Updater.LANZOU_FOLDER_PWD, "lanzou", false, 0.92f));
         gateItems.add(new GapItem(5));
         gateItems.add(new TipItem(W, tok ? "Token 只保存在手表本机" : "匿名配额 60 次/小时，仅公开数据", 1));
         float sum = 0;
@@ -1292,6 +1298,8 @@ public class WatchView extends View {
                 if (host != null) host.checkUpdate(true);
             } else if ("installUpdate".equals(action)) {
                 if (host != null) host.installUpdate();
+            } else if ("lanzou".equals(action)) {
+                if (host != null) host.openLanzou();
             }
         } catch (Exception ignored) {
         }

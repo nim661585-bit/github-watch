@@ -92,6 +92,8 @@ jobs:
           APK: ${{ steps.ver.outputs.apk }}
           LANZOU_URL: ${{ steps.lanzou.outputs.lanzou_url }}
           LANZOU_PWD: ${{ steps.lanzou.outputs.lanzou_pwd }}
+          LANZOU_FOLDER_URL: ${{ steps.lanzou.outputs.lanzou_folder_url }}
+          LANZOU_FOLDER_PWD: ${{ steps.lanzou.outputs.lanzou_folder_pwd }}
         run: |
           set -euo pipefail
           [ -f "$APK" ] || { echo "未找到构建产物：$APK"; exit 1; }
@@ -99,9 +101,17 @@ jobs:
 
           SHA="$(sha256sum "$APK" | awk '{print $1}')"
           LANZOU_LINE=""
-          if [ -n "$LANZOU_URL" ]; then
+          if [ -n "$LANZOU_FOLDER_URL" ]; then
+            LANZOU_LINE="蓝奏云文件夹（全部版本安装包，国内加速）：$LANZOU_FOLDER_URL"
+            if [ -n "$LANZOU_FOLDER_PWD" ]; then LANZOU_LINE="$LANZOU_LINE 提取码：$LANZOU_FOLDER_PWD"; fi
+          elif [ -n "$LANZOU_URL" ]; then
             LANZOU_LINE="蓝奏云备用下载（国内加速）：$LANZOU_URL"
             if [ -n "$LANZOU_PWD" ]; then LANZOU_LINE="$LANZOU_LINE 提取码：$LANZOU_PWD"; fi
+          fi
+          LANZOU_DIRECT=""
+          if [ -n "$LANZOU_URL" ]; then
+            LANZOU_DIRECT="蓝奏云直链（本版本，自动更新备用源）：$LANZOU_URL"
+            if [ -n "$LANZOU_PWD" ]; then LANZOU_DIRECT="$LANZOU_DIRECT 提取码：$LANZOU_PWD"; fi
           fi
 
           NOTES="$(cat <<EOF
@@ -113,6 +123,7 @@ jobs:
           - 由 GitHub Actions 在 \`$GITHUB_SHA\` 上自动构建并发布
           SHA-256：$SHA
           $LANZOU_LINE
+          $LANZOU_DIRECT
 
           安装：\`adb install -r GitHubWatch-$VERSION.apk\`，或传到手表上点开安装。
           EOF
@@ -132,8 +143,9 @@ jobs:
         if: steps.ver.outputs.release == 'true' && steps.lanzou.outputs.lanzou_url != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          LANZOU_URL: ${{ steps.lanzou.outputs.lanzou_url }}
-          LANZOU_PWD: ${{ steps.lanzou.outputs.lanzou_pwd }}
+          LANZOU_URL: ${{ steps.lanzou.outputs.lanzou_folder_url }}
+          LANZOU_PWD: ${{ steps.lanzou.outputs.lanzou_folder_pwd }}
+          LANZOU_FILE_URL: ${{ steps.lanzou.outputs.lanzou_url }}
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
           set -euo pipefail

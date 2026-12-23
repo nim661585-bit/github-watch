@@ -13,7 +13,7 @@ README = os.path.join(ROOT, "README.md")
 START = "<!-- LANZOU_START -->"
 END = "<!-- LANZOU_END -->"
 
-url = os.environ.get("LANZOU_URL", "").strip()
+url = os.environ.get("LANZOU_URL", "").strip() or os.environ.get("LANZOU_FILE_URL", "").strip()
 pwd = os.environ.get("LANZOU_PWD", "").strip()
 version = os.environ.get("VERSION", "").strip()
 
@@ -22,11 +22,10 @@ if not url:
     sys.exit(0)
 
 text = open(README, encoding="utf-8").read()
-line = f"**蓝奏云备用下载（国内加速）**：{url}"
+line = f"**蓝奏云备用下载（国内加速·全部版本）**：{url}"
 if pwd:
     line += f" 提取码：`{pwd}`"
-if version:
-    line += f"（对应 v{version}，由 Actions 自动上传并同步到此处）"
+line += "（文件夹内集中存放各版本安装包，新版本由 Actions 自动上传并同步到此处）"
 block = f"{START}\n{line}\n{END}"
 
 pattern = re.compile(re.escape(START) + r"[\s\S]*?" + re.escape(END))

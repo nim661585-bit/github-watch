@@ -35,9 +35,12 @@ public class Updater {
     public static final String REPO = "nim661585-bit/github-watch";
     /** 自动检查的最小间隔：6 小时 */
     static final long AUTO_INTERVAL = 6L * 3600 * 1000;
-    /** 软件内置的蓝奏云备用下载链接（CI 自动上传后同步；Release 说明中有更新链接时优先用最新的） */
-    public static final String BUILTIN_LANZOU_URL = "http://wwbka.iyiy7.com/iKVIm4kk3m2h";
-    public static final String BUILTIN_LANZOU_PWD = "fhwj";
+    /** 蓝奏云备用下载文件夹（全部版本 APK 都在这个文件夹里，带提取码；App 内按钮与 README/Release 共用） */
+    public static final String LANZOU_FOLDER_URL = "http://wwbka.iyiy7.com/b01jtnpsyb";
+    public static final String LANZOU_FOLDER_PWD = "ghw7";
+    /** 内置兜底的蓝奏云单文件直链（自动更新兜底用；Release 说明中有更新的直链时优先用最新的） */
+    public static final String BUILTIN_LANZOU_URL = "http://wwbka.iyiy7.com/iFhtl4kkbiti";
+    public static final String BUILTIN_LANZOU_PWD = "hvq1";
 
     public interface Listener {
         /** 状态变化：刷新界面；toast 非空时弹一条轻提示 */
@@ -57,6 +60,7 @@ public class Updater {
     public static class Rel {
         public String tag = "", notes = "", url = "", name = "", digest = "";
         public String lanzouUrl = "", lanzouPwd = "";
+        public String folderUrl = "", folderPwd = "";
         public long size;
     }
 
@@ -266,22 +270,47 @@ public class Updater {
     }
 
     private static final Pattern P_SHA = Pattern.compile("SHA-256[：:]\\s*([0-9a-fA-F]{64})");
-    private static final Pattern P_LANZOU = Pattern.compile("蓝奏云备用下载[^\\n]*?[：:]\\s*(https?://[^\\s\\u4e00-\\u9fa5]+)");
+    private static final Pattern P_LANZOU = Pattern.compile("蓝奏云直链[^\\n]*?[：:]\\s*(https?://[^\\s\\u4e00-\\u9fa5]+)");
+    private static final Pattern P_LANZOU_OLD = Pattern.compile("蓝奏云备用下载(?!（全部版本|\\(全部版本)[^\\n]*?[：:]\\s*(https?://[^\\s\\u4e00-\\u9fa5]+)");
+    private static final Pattern P_LANZOU_FOLDER = Pattern.compile("蓝奏云(?:文件夹|备用下载（全部版本|备用下载\\(全部版本)[^\\n]*?[：:]\\s*(https?://[^\\s\\u4e00-\\u9fa5]+)");
     private static final Pattern P_PWD = Pattern.compile("提取码[：:]\\s*([A-Za-z0-9]+)");
 
-    /** 从 Release 说明中解析蓝奏云备用链接、提取码与 APK 的 SHA-256 */
+    /** 从 Release 说明中解析蓝奏云单文件直链（自动更新备用源）、文件夹链接与 APK 的 SHA-256 */
     static void parseNotes(Rel r) {
         String notes = r.notes == null ? "" : r.notes;
         Matcher sm = P_SHA.matcher(notes);
         if (sm.find() && (r.digest == null || r.digest.isEmpty())) {
             r.digest = "sha256:" + sm.group(1).toLowerCase(Locale.US);
         }
+        // 单文件直链：优先“蓝奏云直链”一行；旧版说明没有该行时退回旧的“蓝奏云备用下载”单文件链接
         Matcher lm = P_LANZOU.matcher(notes);
-        if (lm.find()) {
-            r.lanzouUrl = lm.group(1).trim();
-            Matcher pm = P_PWD.matcher(notes.substring(lm.end()));
-            if (pm.find()) r.lanzouPwd = pm.group(1);
+        if (!lm.find()) {
+            lm = P_LANZOU_OLD.matcher(notes);
+            if (!lm.find()) lm = null;
         }
+        if (lm != null) {
+            r.lanzouUrl = lm.group(1).trim();
+            r.lanzouPwd = pwdAfter(notes, lm.end());
+        }
+        // 文件夹链接（全部版本安装包），解析不到时用内置文件夹
+        Matcher fm = P_LANZOU_FOLDER.matcher(notes);
+        if (fm.find()) {
+            r.folderUrl = fm.group(1).trim();
+            r.folderPwd = pwdAfter(notes, fm.end());
+        }
+        if (r.folderUrl.isEmpty()) {
+            r.folderUrl = LANZOU_FOLDER_URL;
+            r.folderPwd = LANZOU_FOLDER_PWD;
+        }
+        if (r.folderPwd.isEmpty()) r.folderPwd = LANZOU_FOLDER_PWD;
+    }
+
+    /** 取匹配位置所在行、URL 之后的第一个提取码 */
+    private static String pwdAfter(String notes, int from) {
+        int le = notes.indexOf('\n', from);
+        if (le < 0) le = notes.length();
+        Matcher pm = P_PWD.matcher(notes.substring(from, le));
+        return pm.find() ? pm.group(1) : "";
     }
 
     private static String readAll(InputStream is) throws Exception {

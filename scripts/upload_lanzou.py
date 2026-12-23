@@ -11,8 +11,10 @@
   GITHUB_OUTPUT  可选，Actions 输出文件
 
 输出到 GITHUB_OUTPUT / 标准输出：
-  lanzou_url=<分享链接>
-  lanzou_pwd=<提取码，可能为空>
+  lanzou_url=<本版本单文件分享链接（自动更新备用源）>
+  lanzou_pwd=<单文件提取码，可能为空>
+  lanzou_folder_url=<文件夹分享链接（全部版本安装包）>
+  lanzou_folder_pwd=<文件夹提取码>
 """
 import os
 import sys
@@ -83,10 +85,25 @@ def main() -> int:
 
     url = share.url.strip()
     pwd = (share.pwd or "").strip()
+
+    # 上传到文件夹时，同时取文件夹分享链接（全部版本安装包集中在这里）
+    folder_url, folder_pwd = url, pwd
+    if folder_id > 0:
+        fshare = lz.get_share_info(folder_id, is_file=False)
+        if fshare.code == LanZouCloud.SUCCESS and fshare.url:
+            folder_url = fshare.url.strip()
+            folder_pwd = (fshare.pwd or "").strip()
+        else:
+            print(f"获取蓝奏云文件夹分享链接失败（code={fshare.code}），回退为本文件链接", file=sys.stderr)
+
     print(f"蓝奏云上传成功：{os.path.basename(apk)} -> {url}" + (f" 提取码：{pwd}" if pwd else ""))
+    print(f"蓝奏云文件夹（全部版本）：{folder_url}" + (f" 提取码：{folder_pwd}" if folder_pwd else ""))
 
     out_path = os.environ.get("GITHUB_OUTPUT", "")
-    lines = [f"lanzou_url={url}", f"lanzou_pwd={pwd}"]
+    lines = [
+        f"lanzou_url={url}", f"lanzou_pwd={pwd}",
+        f"lanzou_folder_url={folder_url}", f"lanzou_folder_pwd={folder_pwd}",
+    ]
     if out_path:
         with open(out_path, "a", encoding="utf-8") as f:
             for line in lines:
