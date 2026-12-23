@@ -21,7 +21,7 @@ public class State {
 
     /* ---- 应用内自动更新 ---- */
     public String appVersion = "2.0.0";
-    public String updState = "idle"; // idle | checking | uptodate | downloading | ready | error
+    public String updState = "idle"; // idle | checking | available | uptodate | downloading | ready | error
     public String updTag = "";
     public String updNotes = "";
     public String updErr = "";

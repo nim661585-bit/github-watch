@@ -5,6 +5,8 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -13,8 +15,10 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
@@ -31,6 +35,7 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.concurrent.ExecutorService;
@@ -121,9 +126,22 @@ public class MainActivity extends Activity implements WatchView.Host {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(installReceiver, rf, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(installReceiver, rf);
         receiverOn = true;
-        updater = new Updater(this, S, pool, main, (s, toast) -> {
-            if (view != null) view.rebuild();
-            if (toast != null && !toast.isEmpty() && view != null) view.showToast(toast);
+        updater = new Updater(this, S, pool, main, new Updater.Listener() {
+            @Override
+            public void onUpdate(State s, String toast) {
+                if (view != null) view.rebuild();
+                if (toast != null && !toast.isEmpty() && view != null) view.showToast(toast);
+            }
+            @Override
+            public void onUpdateAvailable(State s) {
+                // 后台检测到新版本：弹出「立即更新 / 取消」
+                if (view != null) view.showUpdateAvailable();
+            }
+            @Override
+            public void onUpdateReady(State s) {
+                // 下载完成：弹出「直接安装 / 保存安装包」
+                if (view != null) view.showUpdateReady();
+            }
         });
         updater.restore();
 
@@ -581,6 +599,93 @@ public class MainActivity extends Activity implements WatchView.Host {
     public void checkUpdate(boolean manual) {
         if ("demo".equals(S.mode) && manual) view.showToast("演示模式也会检查更新");
         updater.check(manual);
+    }
+
+    @Override
+    public void confirmUpdate() {
+        updater.confirmDownload();
+    }
+
+    @Override
+    public void cancelUpdate() {
+        updater.cancelAvailable();
+    }
+
+    /** 把已下载的更新包保存到手表下载目录 */
+    @Override
+    public void saveUpdateApk() {
+        final String path = updater.readyPath();
+        final String tag = updater.readyVersion();
+        if (path == null) {
+            view.showToast("没有可保存的安装包");
+            return;
+        }
+        String ver = tag == null ? "" : tag.replaceFirst("^v", "");
+        final String name = "GitHubWatch-" + ver + ".apk";
+        view.showToast("正在保存安装包…");
+        pool.execute(() -> {
+            String where = null;
+            String err = null;
+            try {
+                where = exportApk(new File(path), name);
+            } catch (Exception e) {
+                err = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            }
+            final String fw = where, fe = err;
+            main.post(() -> {
+                if (fe != null) view.showToast("保存失败：" + fe);
+                else view.showToast("已保存到 " + fw);
+            });
+        });
+    }
+
+    /**
+     * 复制安装包到用户可访问的下载目录：
+     * Android 10+ 写入公共 Download 目录（MediaStore，无需权限）；失败或旧系统回退到应用下载目录。
+     */
+    private String exportApk(File src, String name) throws Exception {
+        if (!src.isFile() || src.length() <= 0) throw new Exception("安装包不存在");
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                ContentResolver cr = getContentResolver();
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.Downloads.DISPLAY_NAME, name);
+                v.put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive");
+                v.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/");
+                v.put(MediaStore.Downloads.IS_PENDING, 1);
+                Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                if (uri != null) {
+                    try {
+                        try (InputStream in = new FileInputStream(src);
+                             OutputStream out = cr.openOutputStream(uri)) {
+                            if (out == null) throw new Exception("无法写入");
+                            byte[] buf = new byte[16384];
+                            int n;
+                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        }
+                        ContentValues done = new ContentValues();
+                        done.put(MediaStore.Downloads.IS_PENDING, 0);
+                        cr.update(uri, done, null, null);
+                        return "Download";
+                    } catch (Exception e) {
+                        try { cr.delete(uri, null, null); } catch (Exception ignored) { }
+                    }
+                }
+            } catch (Exception ignored) {
+                // 部分手表没有公共下载目录，继续回退到应用专属下载目录
+            }
+        }
+        File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+        if (dir == null) dir = new File(getFilesDir(), Environment.DIRECTORY_DOWNLOADS);
+        if (!dir.exists() && !dir.mkdirs()) throw new Exception("无法创建下载目录");
+        File dst = new File(dir, name);
+        try (InputStream in = new FileInputStream(src);
+             OutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        }
+        return "应用下载目录";
     }
 
     @Override

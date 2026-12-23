@@ -36,8 +36,8 @@ import java.util.regex.Pattern;
 public class Updater {
 
     public static final String REPO = "nim661585-bit/github-watch";
-    /** 自动检查的最小间隔：6 小时 */
-    static final long AUTO_INTERVAL = 6L * 3600 * 1000;
+    /** 进入应用时后台检测更新的最小间隔（进程内节流，避免频繁请求） */
+    static final long AUTO_INTERVAL = 5L * 60 * 1000;
     /** 官网（在线安装/下载页），App 内「官网」按钮的弹窗使用 */
     public static final String SITE_BASE = "https://a2d6323a27a697201.app.workbuddy.host";
     public static final String SITE_SHARE_CODE = "JQ5245IG5Z";
@@ -64,6 +64,10 @@ public class Updater {
     public interface Listener {
         /** 状态变化：刷新界面；toast 非空时弹一条轻提示 */
         void onUpdate(State s, String toast);
+        /** 进入应用后台检测到新版本：请用户选择「立即更新」或「取消」 */
+        default void onUpdateAvailable(State s) { }
+        /** 更新包下载并校验完成：请用户选择「直接安装」或「保存安装包」 */
+        default void onUpdateReady(State s) { }
     }
 
     private final Context ctx;
@@ -75,6 +79,11 @@ public class Updater {
 
     private boolean busy;
     private String readyTag, readyPath;
+    /** 自动检测发现、等待用户确认下载的新版本 */
+    private Rel pendingRel;
+    /** 本次运行中用户点过「取消」的版本，避免反复弹窗（重启应用后会重新提示） */
+    private String ignoredTag = "";
+    private long lastAutoAt = 0;
 
     public static class Rel {
         public String tag = "", notes = "", url = "", name = "", digest = "";
@@ -121,13 +130,14 @@ public class Updater {
         }
     }
 
-    /** 启动时静默检查（6 小时一次）；发现新版本会自动在后台下载 */
+    /** 进入软件时后台静默检测更新；发现新版本会提示用户选择「立即更新」或「取消」 */
     public void autoCheck() {
         if (busy) return;
         String st = S.updState;
-        if (st != null && !"idle".equals(st) && !"uptodate".equals(st)) return;
-        long last = sp.getLong("upd.checkAt", 0);
-        if (System.currentTimeMillis() - last < AUTO_INTERVAL) return;
+        if (st != null && !"idle".equals(st) && !"uptodate".equals(st) && !"error".equals(st)) return;
+        long now = System.currentTimeMillis();
+        if (now - lastAutoAt < AUTO_INTERVAL) return;
+        lastAutoAt = now;
         check(false);
     }
 
@@ -172,17 +182,58 @@ public class Updater {
                     emit(manual ? "已是最新版本 v" + S.appVersion : null);
                     return;
                 }
-                // 发现新版本：进入后台自动下载
+                // 发现新版本
                 S.updTag = frel.tag;
                 S.updNotes = frel.notes == null ? "" : frel.notes;
                 S.updErr = null;
                 S.updProgress = 0;
                 S.updSize = frel.size;
+                if (!manual) {
+                    // 后台自动检测：本次运行中用户已取消过同一版本则不再打扰
+                    if (frel.tag.equals(ignoredTag)) {
+                        busy = false;
+                        if (!"ready".equals(S.updState)) S.updState = "idle";
+                        emit(null);
+                        return;
+                    }
+                    // 先提示用户「立即更新 / 取消」，确认后再下载
+                    pendingRel = frel;
+                    S.updState = "available";
+                    busy = false;
+                    emit(null);
+                    if (listener != null) listener.onUpdateAvailable(S);
+                    return;
+                }
+                // 用户主动点击底部「检查更新」：直接下载
                 S.updState = "downloading";
                 emit(null);
                 startDownload(frel);
             });
         });
+    }
+
+    /** 用户在「发现新版本」提示中点击「立即更新」：开始后台下载 */
+    public void confirmDownload() {
+        if (pendingRel == null || !"available".equals(S.updState)) return;
+        Rel rel = pendingRel;
+        pendingRel = null;
+        busy = true;
+        S.updState = "downloading";
+        S.updProgress = 0;
+        S.updErr = null;
+        emit(null);
+        startDownload(rel);
+    }
+
+    /** 用户在「发现新版本」提示中点击「取消」：本次运行不再自动提示同一版本 */
+    public void cancelAvailable() {
+        if ("available".equals(S.updState)) {
+            ignoredTag = S.updTag == null ? "" : S.updTag;
+            pendingRel = null;
+            busy = false;
+            S.updState = "idle";
+            emit(null);
+        }
     }
 
     /** 下载好的安装包路径；没有则返回 null */
@@ -501,7 +552,10 @@ public class Updater {
         sp.edit().putString("upd.tag", tag).putString("upd.file", path).apply();
         // 应用内更新成功一次，上报更新数量统计（官网展示）
         reportUpdateInstalled(tag);
-        if (listener != null) listener.onUpdate(S, "新版本 " + tag + " 已下载，可在概览安装");
+        if (listener != null) {
+            listener.onUpdate(S, null);
+            listener.onUpdateReady(S);
+        }
     }
 
     private void finishError(String err) {

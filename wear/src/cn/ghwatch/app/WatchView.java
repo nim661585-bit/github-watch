@@ -49,6 +49,9 @@ public class WatchView extends View {
         /* 应用内自动更新 */
         void checkUpdate(boolean manual);
         void installUpdate();
+        void confirmUpdate();
+        void cancelUpdate();
+        void saveUpdateApk();
         void openLanzou();
         void copyLink(String url);
     }
@@ -100,6 +103,9 @@ public class WatchView extends View {
     int sheetKind = 0;      // 1 通知 2 待办 3 仓库
     int sheetI = -1;
     String sheetKey = "";
+
+    /** 更新弹窗延后标记（当前有其他浮层时，等关闭后再弹）：1 发现新版本 2 下载完成 */
+    int pendingPrompt = 0;
 
     /* 待办正文标记 */
     String bodyKey = null;
@@ -691,7 +697,16 @@ public class WatchView extends View {
             pageItems.add(new GapItem(6));
             pageItems.add(new ButtonItem(W, "立即安装 " + S.updTag, "installUpdate", true, 0.82f));
             pageItems.add(new GapItem(4));
+            pageItems.add(new ButtonItem(W, "保存安装包", "saveUpdate", false, 0.64f));
+            pageItems.add(new GapItem(4));
             pageItems.add(new TipItem(W, "安装时系统会弹出确认", 1));
+        } else if ("available".equals(st)) {
+            pageItems.add(new GapItem(8));
+            pageItems.add(new TipItem(W, "发现新版本 " + S.updTag + "，等待确认", 1));
+            pageItems.add(new GapItem(6));
+            pageItems.add(new ButtonItem(W, "立即更新 " + S.updTag, "updDownload", true, 0.82f));
+            pageItems.add(new GapItem(4));
+            pageItems.add(new LinkItem(W, "暂不更新", "updCancel"));
         } else if ("error".equals(st)) {
             pageItems.add(new GapItem(10));
             pageItems.add(new NoticeItem(W, "更新失败：" + (S.updErr == null || S.updErr.isEmpty() ? "请稍后重试" : S.updErr)));
@@ -944,9 +959,39 @@ public class WatchView extends View {
         invalidate();
     }
 
+    /** 自动检测到新版本：弹出「立即更新 / 取消」询问框（有其他浮层时等其关闭后再弹） */
+    public void showUpdateAvailable() {
+        if (sheetKind == 0 || sheetKind == 5 || sheetKind == 6) openUpdateAvailable();
+        else pendingPrompt = 1;
+    }
+
+    /** 更新包下载完成：弹出「直接安装 / 保存安装包」询问框 */
+    public void showUpdateReady() {
+        if (sheetKind == 0 || sheetKind == 5 || sheetKind == 6) openUpdateReady();
+        else pendingPrompt = 2;
+    }
+
+    public void openUpdateAvailable() {
+        pendingPrompt = 0;
+        sheetKind = 5; sheetI = -1; sheetKey = ""; sheetScroll = 0;
+        invalidate();
+    }
+
+    public void openUpdateReady() {
+        pendingPrompt = 0;
+        sheetKind = 6; sheetI = -1; sheetKey = ""; sheetScroll = 0;
+        invalidate();
+    }
+
     public void closeSheet() {
         sheetKind = 0; sheetI = -1; sheetKey = "";
         invalidate();
+        int p = pendingPrompt;
+        if (p != 0) {
+            pendingPrompt = 0;
+            if (p == 1 && "available".equals(S.updState)) openUpdateAvailable();
+            else if (p == 2 && "ready".equals(S.updState)) openUpdateReady();
+        }
     }
 
     public boolean isSheetOpen() { return sheetKind != 0; }
@@ -964,6 +1009,14 @@ public class WatchView extends View {
         c.drawRect(0, 0, 400, 400, fillPaint(0xB8070A0E));
         if (sheetKind == 4) {
             drawSitePopup(c);
+            return;
+        }
+        if (sheetKind == 5) {
+            drawUpdateAvailablePopup(c);
+            return;
+        }
+        if (sheetKind == 6) {
+            drawUpdateReadyPopup(c);
             return;
         }
         // 拦截落在浮层上的点击，避免穿透到后面的页面
@@ -1042,6 +1095,49 @@ public class WatchView extends View {
         float y1 = 186;
         drawSiteBtn(c, bx, y1, bw, bh, "复制链接", "sitecopy", true);
         drawSiteBtn(c, bx, y1 + bh + gap, bw, bh, "打开浏览器", "siteopen", false);
+        drawSiteBtn(c, bx, y1 + (bh + gap) * 2, bw, bh, "取消", "closesheet", false);
+    }
+
+    static String sizeSuffix(long size) {
+        if (size <= 0) return "";
+        long kb = Math.max(1, Math.round(size / 1024.0));
+        return " · " + kb + " KB";
+    }
+
+    /** 发现新版本弹窗：自动检测到新版本时询问用户「立即更新 / 取消」 */
+    void drawUpdateAvailablePopup(Canvas c) {
+        addHit(0, 0, 400, 400, "");
+        RectF panel = new RectF(36, 44, 364, 356);
+        c.drawRoundRect(panel, 30, 30, fillPaint(0xFF0D131B));
+        c.drawRoundRect(panel, 30, 30, strokePaint(C_LINE2, 1f));
+
+        ctext(c, "发现新版本 " + S.updTag, 200, 88, 17f, C_TEXT, true);
+        ctext(c, "当前 v" + S.appVersion + sizeSuffix(S.updSize), 200, 114, 11.5f, C_DIM, false);
+        ctext(c, "下载完成后可选择直接安装或保存", 200, 142, 12f, C_DIM, false);
+
+        // 两个按钮纵向等宽排列，字号与宽度足够，任何屏幕都不会被裁剪
+        float bw = 256, bx = (400 - bw) / 2f, bh = 44, gap = 14;
+        float y1 = 186;
+        drawSiteBtn(c, bx, y1, bw, bh, "立即更新", "updDownload", true);
+        drawSiteBtn(c, bx, y1 + bh + gap, bw, bh, "取消", "updCancel", false);
+    }
+
+    /** 下载完成弹窗：询问用户「直接安装」还是「保存安装包」 */
+    void drawUpdateReadyPopup(Canvas c) {
+        addHit(0, 0, 400, 400, "");
+        RectF panel = new RectF(36, 44, 364, 356);
+        c.drawRoundRect(panel, 30, 30, fillPaint(0xFF0D131B));
+        c.drawRoundRect(panel, 30, 30, strokePaint(C_LINE2, 1f));
+
+        ctext(c, "新版本 " + S.updTag + " 已下载", 200, 82, 16.5f, C_TEXT, true);
+        ctext(c, "安装包已通过校验" + sizeSuffix(S.updSize), 200, 108, 11.5f, RGB_GREEN_L, false);
+        ctext(c, "请选择直接安装或保存安装包", 200, 134, 12f, C_DIM, false);
+
+        // 三个按钮纵向等宽排列，保证「保存安装包」等文字完整显示
+        float bw = 256, bx = (400 - bw) / 2f, bh = 42, gap = 10;
+        float y1 = 160;
+        drawSiteBtn(c, bx, y1, bw, bh, "直接安装", "installUpdate", true);
+        drawSiteBtn(c, bx, y1 + bh + gap, bw, bh, "保存安装包", "saveUpdate", false);
         drawSiteBtn(c, bx, y1 + (bh + gap) * 2, bw, bh, "取消", "closesheet", false);
     }
 
@@ -1373,7 +1469,17 @@ public class WatchView extends View {
             } else if ("checkUpdate".equals(action)) {
                 if (host != null) host.checkUpdate(true);
             } else if ("installUpdate".equals(action)) {
+                if (sheetKind == 6) closeSheet();
                 if (host != null) host.installUpdate();
+            } else if ("updDownload".equals(action)) {
+                closeSheet();
+                if (host != null) host.confirmUpdate();
+            } else if ("updCancel".equals(action)) {
+                closeSheet();
+                if (host != null) host.cancelUpdate();
+            } else if ("saveUpdate".equals(action)) {
+                closeSheet();
+                if (host != null) host.saveUpdateApk();
             } else if ("lanzou".equals(action)) {
                 if (host != null) host.openLanzou();
             } else if ("site".equals(action)) {
