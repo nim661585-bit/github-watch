@@ -4,7 +4,7 @@
 
 仓库里有两种形态：
 
-- **原生 Wear OS 应用（2.0.11，推荐）**：纯 Android 原生实现，界面由 Canvas 直接绘制，不加载任何网页、不含 WebView，直连 `api.github.com`，装到手表上独立运行。
+- **原生 Wear OS 应用（2.0.12，推荐）**：纯 Android 原生实现，界面由 Canvas 直接绘制，不加载任何网页、不含 WebView，直连 `api.github.com`，装到手表上独立运行。
 - 早期网页版（PWA）与 WebView 壳：保留在仓库里作为网页/浏览器形态，见文末「网页版」。
 
 ![原生界面预览](wear/preview-grid.png)
@@ -23,19 +23,19 @@
 ## 在线下载
 
 - 下载页：https://a2d6323a27a697201.app.workbuddy.host/?sharecode=JQ5245IG5Z
-- APK 直链：https://a2d6323a27a697201.app.workbuddy.host/GitHubWatch-2.0.11.apk?sharecode=JQ5245IG5Z （响应头为 `application/vnd.android.package-archive`，官网的下载按钮与版本列表均直接指向这类直链）
+- APK 直链：https://a2d6323a27a697201.app.workbuddy.host/GitHubWatch-2.0.12.apk?sharecode=JQ5245IG5Z （响应头为 `application/vnd.android.package-archive`，官网的下载按钮与版本列表均直接指向这类直链）
 - 网页版体验：https://a2d6323a27a697201.app.workbuddy.host/web/?sharecode=JQ5245IG5Z
 
 > 两条链接都必须带 `?sharecode=...`，它是访问凭据，去掉会返回 403。
 
 ## 原生 Wear OS APK
 
-已构建好的安装包：`dist/GitHubWatch-2.0.11.apk`（127,967 字节，SHA-256 `d9cede84c6704f3db6c76aefa8034b778b2928252255aea9dd2a561ae5cdf57c`，即 Actions 构建的 v2.0.11 Release 附件）。
+已构建好的安装包：`dist/GitHubWatch-2.0.12.apk`（132,063 字节，SHA-256 `3f1de5be4c8f34f0bb5181f4516d76048d46fc5ac81fc5a7579fc3372333fb7d`，即 Actions 构建的 v2.0.12 Release 附件）。
 
 | 项 | 值 |
 | --- | --- |
 | 包名 | `cn.ghwatch.app`（与 1.x 相同，可直接覆盖升级） |
-| 版本 | 2.0.11（versionCode 13） |
+| 版本 | 2.0.12（versionCode 14） |
 | 兼容 | Android 8.0+ / Wear OS 2+（minSdk 26），targetSdk 34 |
 | 权限 | `INTERNET`、`REQUEST_INSTALL_PACKAGES`（仅用于安装自身更新） |
 | 体积 | 约 115 KB，无 assets/www，无 WebView |
@@ -44,7 +44,7 @@
 **安装**
 
 ```bash
-adb install -r dist/GitHubWatch-2.0.11.apk
+adb install -r dist/GitHubWatch-2.0.12.apk
 # 或把 APK 传到手表/手机上点开安装（需允许「未知来源」）
 ```
 
@@ -69,8 +69,9 @@ Token 只保存在手表本机的 `SharedPreferences` 里，应用直接向 `api
 **应用内自动更新**
 
 - 不需要 Token：直接读取公开的 `GET /repos/nim661585-bit/github-watch/releases/latest`，所以未登录、演示模式也能检查。
-- 启动时自动检查（6 小时内不重复；概览页底部「检查更新」可手动触发），发现比当前 `versionName` 更新的版本后，自动在后台把 Release 里的 APK 下载到应用缓存目录，并用 Release 提供的 `sha256` 摘要校验，摘要不符直接丢弃。
-- 下载完成后概览页出现「新版本 vX.Y.Z 已下载」卡片和「立即安装」按钮，点击后调用系统 `PackageInstaller` 弹出安装确认；首次会引导到系统「允许安装未知应用」页面，授权返回后自动继续安装。装完直接覆盖升级，本地登录态与缓存保留。
+- **进入软件自动检测**：每次打开应用（或回到前台）都会在后台检测最新版本；发现比当前 `versionName` 更新的版本时，弹出提示框询问「立即更新」或「取消」。选择「取消」后本次运行不再自动提示同一版本，重启应用后会重新提示；底部「检查更新」可随时手动触发。
+- **下载完成询问**：点击「立即更新」或底部手动检查后，后台把 APK 下载到应用缓存目录并用 Release 提供的 `sha256` 摘要校验（摘要不符直接丢弃）。下载完成后弹出询问框，可选择「直接安装」或「保存安装包」：安装会调用系统 `PackageInstaller` 弹出确认（首次会引导到「允许安装未知应用」，授权返回后自动继续，装完直接覆盖升级，本地登录态与缓存保留）；保存会把安装包复制到手表 `Download` 目录（旧系统/无公共下载目录时保存到应用下载目录）。概览页底部同时保留「立即安装」与「保存安装包」按钮。
+- **弹窗按钮**：更新提示与下载完成弹窗的按钮均为纵向等宽大按钮，小圆屏上文字完整显示、不会被裁剪。
 - **三下载源**：优先从官网托管的 APK 直链（`https://a2d6323a27a697201.app.workbuddy.host/GitHubWatch-<版本>.apk?sharecode=...`）下载；失败时依次回退到 GitHub Release 附件、蓝奏云分享页解析出的直链（国内速度更快）。三个来源都经过同一 SHA-256 校验，摘要不符直接丢弃。蓝奏云解析由 `Lanzou.java` 实现（含提取码与反爬 Cookie 处理），仅作兜底，页面改版时不影响官网直链主源。
 - **蓝奏云备用下载按钮**：登录页与概览页底部都有「蓝奏云备用下载」按钮，点击后打开蓝奏云文件夹（全部版本 APK 都在其中）并显示/复制提取码，手表上没有浏览器时也能从剪贴板取走链接和提取码。
 - **官网按钮**：登录页与概览页底部都有「官网 · 在线下载页 ↗」按钮，点击后弹出官网弹窗，显示官网链接并提供「复制链接」「打开浏览器」「取消」三个按钮（纵向等宽排列，小圆屏上文字完整显示）。官网首页的「下载 APK」按钮及各版本下载链接均为官网托管的 APK 直链，点击直接下载安装包。
@@ -125,7 +126,7 @@ JSON_JAR=/path/to/json.jar ANDROID_HOME=/path/to/sdk ./wear/build.sh
 
 ```
 github-watch/
-├─ wear/                      原生 Wear OS 工程（2.0.11）
+├─ wear/                      原生 Wear OS 工程（2.0.12）
 │  ├─ AndroidManifest.xml     INTERNET + 安装自身更新权限，声明 wearable standalone
 │  ├─ src/cn/ghwatch/app/
 │  │  ├─ MainActivity.java    生命周期、输入框、后台线程与 Host 回调
@@ -145,7 +146,7 @@ github-watch/
 ├─ scripts/upload_lanzou.py   CI 蓝奏云上传：Cookie 登录并输出分享链接
 ├─ scripts/sync_lanzou_readme.py  CI 自动把最新蓝奏云链接回写 README
 ├─ .github/workflows/release.yml  自动构建、蓝奏云上传与发布
-├─ dist/GitHubWatch-2.0.11.apk 当前原生安装包（与 v2.0.11 Release 附件一致）
+├─ dist/GitHubWatch-2.0.12.apk 当前原生安装包（与 v2.0.12 Release 附件一致）
 ├─ legacy-webview/            旧版 WebView 壳 APK（1.0.0，已不推荐）
 ├─ index.html / styles.css / app.js / manifest.webmanifest / sw.js / icons/   网页版（PWA）
 └─ android/                   旧版 WebView 壳工程（1.0.0）
