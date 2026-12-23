@@ -147,6 +147,14 @@ public class Lanzou {
     // 新版分享页在 $.ajax 的 data 里以 'sign':'...' 形式给出
     private static final Pattern PWD_JSON_SIGN = Pattern.compile("'sign'\\s*:\\s*'([^']+)'");
     private static final Pattern SHADE = Pattern.compile("<!--[\\s\\S]*?-->");
+    // 2024+ 新版短分享页：页面里直接给出 /tp/<id>?webtp=... 中转页，中转页再请求 ajaxfile.php
+    private static final Pattern TP_LINK = Pattern.compile("link\\.href\\s*=\\s*['\"]([^'\"]+)['\"]");
+    private static final Pattern TP_LINK_ATTR = Pattern.compile("href\\s*=\\s*[\"'](/tp/[^\"'#]+)[\"']");
+    private static final Pattern TP_SIGN = Pattern.compile("var\\s+(?:vidksek|sign)\\s*=\\s*'([^']+)'");
+    private static final Pattern TP_FILE_ID = Pattern.compile("ajaxfile\\.php\\?file=(\\d+)");
+    // 新版下载节点验证页：POST ajax.php {file, el, sign} 换取真实下载地址
+    private static final Pattern AJAX_FILE = Pattern.compile("'file'\\s*:\\s*'([^']+)'");
+    private static final Pattern AJAX_SIGN = Pattern.compile("'sign'\\s*:\\s*'([^']+)'");
 
     private final Fetcher fetcher;
 
@@ -167,6 +175,49 @@ public class Lanzou {
         if (acwCookie != null) {
             Resp retry = getWithChallenge(shareUrl, null, acwCookie);
             if (retry != null) html = stripNotes(retry.body);
+        }
+
+        // 新版短分享页：先跳到 /tp/ 中转页，再用其中 sign 请求 ajaxfile.php
+        Matcher tpm = TP_LINK.matcher(html);
+        boolean hasTp = tpm.find();
+        if (!hasTp) {
+            tpm = TP_LINK_ATTR.matcher(html);
+            hasTp = tpm.find();
+        }
+        if (hasTp) {
+            String tpPath = tpm.group(1);
+            String tpUrl = tpPath.startsWith("http") ? tpPath
+                    : hostUrl(shareUrl) + (tpPath.startsWith("/") ? tpPath : "/" + tpPath);
+            Resp tp = getWithChallenge(tpUrl, shareUrl, acwCookie);
+            if (tp == null) throw new Exception("蓝奏云中转页无法访问");
+            String tpHtml = stripNotes(tp.body);
+            acwCookie = acwFromHtml(tpHtml, acwCookie);
+            Matcher ts = TP_SIGN.matcher(tpHtml);
+            Matcher tf = TP_FILE_ID.matcher(tpHtml);
+            if (!ts.find() || !tf.find()) throw new Exception("蓝奏云中转页格式已变化");
+            String kd = "1";
+            Matcher km = KDNS.matcher(tpHtml);
+            if (km.find()) kd = km.group(1);
+            Map<String, String> form = new HashMap<>();
+            form.put("action", "downprocess");
+            form.put("sign", ts.group(1));
+            form.put("kd", kd);
+            form.put("p", pwd == null ? "" : pwd);
+            Resp resp = fetcher.post("https://apifile2.woozooo.com/ajaxfile.php?file=" + tf.group(1),
+                    headers(tpUrl, acwCookie), form);
+            if (resp == null) throw new Exception("蓝奏云提取码校验请求失败");
+            JSONObject j = parseJson(resp.body);
+            if (j == null || !"1".equals(String.valueOf(j.opt("zt")))) {
+                throw new Exception("蓝奏云提取码错误或已失效");
+            }
+            String dom = j.optString("dom", "");
+            String url = j.optString("url", "");
+            if (dom.isEmpty() || url.isEmpty()) throw new Exception("蓝奏云未返回下载地址");
+            String direct = resolveNode(dom.replaceAll("/+$", "") + "/file/" + url, tpUrl, acwCookie);
+            if (direct == null || !direct.startsWith("http")) {
+                throw new Exception("蓝奏云下载节点触发验证，请稍后重试");
+            }
+            return direct;
         }
 
         String dom, url, downParam, referer;
@@ -266,6 +317,27 @@ public class Lanzou {
             if (acw != null) {
                 cookie = acw;
                 continue;
+            }
+            // 新版下载节点：返回验证页，POST /file/ajax.php {file, el, sign} 拿真实下载地址
+            if (r.code == 200 && r.body != null && r.body.contains("ajax.php")) {
+                Matcher af = AJAX_FILE.matcher(r.body);
+                Matcher as = AJAX_SIGN.matcher(r.body);
+                if (af.find() && as.find()) {
+                    URL u = new URL(fakeUrl);
+                    String base = u.getProtocol() + "://" + u.getHost()
+                            + (u.getPort() > 0 ? ":" + u.getPort() : "") + u.getPath();
+                    Map<String, String> form = new HashMap<>();
+                    form.put("file", af.group(1));
+                    form.put("el", "2");
+                    form.put("sign", as.group(1));
+                    Resp ar = fetcher.post(base + "ajax.php", headers(fakeUrl, cookie), form);
+                    JSONObject aj = ar == null ? null : parseJson(ar.body);
+                    if (aj != null && "1".equals(String.valueOf(aj.opt("zt")))) {
+                        String real = aj.optString("url", "");
+                        if (real.startsWith("http")) return real;
+                    }
+                    continue;
+                }
             }
             if (r.code >= 500) continue;
         }
