@@ -62,10 +62,19 @@ def main() -> int:
         print(f"蓝奏云 Cookie 登录失败（code={code}），Cookie 可能已过期，请重新复制更新 LZ_COOKIE。", file=sys.stderr)
         return 1
 
-    fid = lz.upload_file(apk, folder_id=folder_id)
-    if fid <= 0:
-        print(f"蓝奏云上传失败（code={fid}，文件 {os.path.basename(apk)}）", file=sys.stderr)
+    code = lz.upload_file(apk, folder_id=folder_id)
+    if code != LanZouCloud.SUCCESS:
+        print(f"蓝奏云上传失败（code={code}，文件 {os.path.basename(apk)}）", file=sys.stderr)
         return 1
+
+    # upload_file 返回状态码而非文件 ID；上传成功（同名文件会被自动覆盖）后按文件名查 ID
+    filename = os.path.basename(apk)
+    file_list = lz.get_file_list(folder_id)
+    found = file_list.find_by_name(filename) if hasattr(file_list, "find_by_name") else None
+    if found is None:
+        print(f"上传后未在蓝奏云找到文件：{filename}", file=sys.stderr)
+        return 1
+    fid = found.id
 
     share = lz.get_share_info(fid, is_file=True)
     if share.code != LanZouCloud.SUCCESS or not share.url:

@@ -144,6 +144,8 @@ public class Lanzou {
     private static final Pattern PWD_FILE_ID = Pattern.compile("ajaxfiles?\\.php\\?file=(\\d+)");
     private static final Pattern PWD_SIGN = Pattern.compile("var\\s+(?:isngis|sign)\\s*=\\s*'([^']+)'");
     private static final Pattern PWD_LEGACY_SIGN = Pattern.compile("sign=(\\w+?)&");
+    // 新版分享页在 $.ajax 的 data 里以 'sign':'...' 形式给出
+    private static final Pattern PWD_JSON_SIGN = Pattern.compile("'sign'\\s*:\\s*'([^']+)'");
     private static final Pattern SHADE = Pattern.compile("<!--[\\s\\S]*?-->");
 
     private final Fetcher fetcher;
@@ -176,6 +178,10 @@ public class Lanzou {
             Matcher sm = PWD_SIGN.matcher(html);
             String sign = "";
             while (sm.find()) sign = sm.group(1); // 取最后一个非空赋值
+            if (sign.isEmpty()) {
+                Matcher jm = PWD_JSON_SIGN.matcher(html);
+                while (jm.find()) sign = jm.group(1); // 取最后一个非空赋值
+            }
             if (sign.isEmpty()) {
                 Matcher lm = PWD_LEGACY_SIGN.matcher(html);
                 if (lm.find()) sign = lm.group(1);
