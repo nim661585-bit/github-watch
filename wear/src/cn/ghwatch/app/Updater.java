@@ -19,7 +19,9 @@ import java.net.URL;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -40,6 +42,11 @@ public class Updater {
     /** 蓝奏云备用下载文件夹（全部版本 APK 都在这个文件夹里，带提取码；App 内按钮与 README/Release 共用） */
     public static final String LANZOU_FOLDER_URL = "http://wwbka.iyiy7.com/b01jtnpsyb";
     public static final String LANZOU_FOLDER_PWD = "ghw7";
+    /** 公开计数服务（仅统计次数，不携带任何账号或设备信息） */
+    public static final String STATS_BASE = "https://abacus.jasoncameron.dev";
+    public static final String STATS_NS = "github-watch-nim661585";
+    /** 统计上报开关（单元测试时关闭） */
+    public static volatile boolean statsEnabled = true;
     /** 内置兜底的蓝奏云单文件直链（自动更新兜底用；Release 说明中有更新的直链时优先用最新的） */
     public static final String BUILTIN_LANZOU_URL = "http://wwbka.iyiy7.com/iFhtl4kkbiti";
     public static final String BUILTIN_LANZOU_PWD = "hvq1";
@@ -186,7 +193,7 @@ public class Updater {
             c.setReadTimeout(15000);
             c.setRequestProperty("Accept", "application/vnd.github+json");
             c.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
-            c.setRequestProperty("User-Agent", "GitHubWatch/" + S.appVersion + " (Android Wear)");
+            c.setRequestProperty("User-Agent", "GitHubWatch/stat (Android Wear)");
             int code = c.getResponseCode();
             String raw = readAll(code >= 400 ? c.getErrorStream() : c.getInputStream());
             if (code == 404) return null; // 还没有发布过 Release
@@ -247,7 +254,7 @@ public class Updater {
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(10000);
             c.setReadTimeout(15000);
-            c.setRequestProperty("User-Agent", "GitHubWatch/" + S.appVersion + " (Android Wear)");
+            c.setRequestProperty("User-Agent", "GitHubWatch/stat (Android Wear)");
             c.setRequestProperty("Accept", "text/html");
             c.getResponseCode();
             String loc = c.getHeaderField("Location");
@@ -386,7 +393,7 @@ public class Updater {
             c.setReadTimeout(30000);
             c.setInstanceFollowRedirects(true);
             c.setRequestProperty("Accept", "application/octet-stream");
-            c.setRequestProperty("User-Agent", "GitHubWatch/" + S.appVersion + " (Android Wear)");
+            c.setRequestProperty("User-Agent", "GitHubWatch/stat (Android Wear)");
             if (referer != null) c.setRequestProperty("Referer", referer);
             int code = c.getResponseCode();
             if (code >= 400) throw new Exception("HTTP " + code);
@@ -429,6 +436,34 @@ public class Updater {
         });
     }
 
+    /** 应用内更新成功下载并校验后上报一次更新次数（失败静默，不影响更新流程） */
+    public static void reportUpdateInstalled(final String tag) {
+        if (!statsEnabled || tag == null || tag.isEmpty()) return;
+        Thread t = new Thread(() -> {
+            String ver = tag.replaceFirst("^v", "").replace('.', '_');
+            String day = new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
+            hitStat("app_upd");
+            hitStat("app_upd_day_" + day);
+            hitStat("app_upd_" + ver);
+        }, "ghwatch-stat");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static void hitStat(String key) {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(STATS_BASE + "/hit/" + STATS_NS + "/" + key).openConnection();
+            c.setConnectTimeout(6000);
+            c.setReadTimeout(6000);
+            c.setRequestProperty("User-Agent", "GitHubWatch/stat (Android Wear)");
+            c.getResponseCode();
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     private void finishDownload(String tag, String path) {
         busy = false;
         readyTag = tag;
@@ -438,6 +473,8 @@ public class Updater {
         S.updErr = null;
         S.updState = "ready";
         sp.edit().putString("upd.tag", tag).putString("upd.file", path).apply();
+        // 应用内更新成功一次，上报更新数量统计（官网展示）
+        reportUpdateInstalled(tag);
         if (listener != null) listener.onUpdate(S, "新版本 " + tag + " 已下载，可在概览安装");
     }
 
