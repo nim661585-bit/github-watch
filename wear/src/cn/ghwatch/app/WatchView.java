@@ -50,6 +50,7 @@ public class WatchView extends View {
         void checkUpdate(boolean manual);
         void installUpdate();
         void openLanzou();
+        void copyLink(String url);
     }
 
     /* ---------------- 调色板（对齐网页端 GitHub 深色） ---------------- */
@@ -699,6 +700,9 @@ public class WatchView extends View {
         // 蓝奏云备用下载（全部版本安装包集中在同一文件夹，带提取码）
         pageItems.add(new GapItem(8));
         pageItems.add(new LinkItem(W, "蓝奏云备用下载 · 提取码 " + Updater.LANZOU_FOLDER_PWD, "lanzou"));
+        // 官网入口（点开弹窗：复制链接 / 打开浏览器 / 取消）
+        pageItems.add(new GapItem(6));
+        pageItems.add(new ButtonItem(W, "官网 · 在线下载页 ↗", "site", false, 0.92f));
     }
 
     void needTokenPage(String what) {
@@ -885,6 +889,8 @@ public class WatchView extends View {
         gateItems.add(new DualButtonItem(W, tok ? "改用公开只读" : "改用 Token 登录", "gateswitch", "看演示数据", "demo"));
         gateItems.add(new GapItem(7));
         gateItems.add(new ButtonItem(W, "蓝奏云备用下载 · 提取码 " + Updater.LANZOU_FOLDER_PWD, "lanzou", false, 0.92f));
+        gateItems.add(new GapItem(7));
+        gateItems.add(new ButtonItem(W, "官网 · 在线下载页 ↗", "site", false, 0.92f));
         gateItems.add(new GapItem(5));
         gateItems.add(new TipItem(W, tok ? "Token 只保存在手表本机" : "匿名配额 60 次/小时，仅公开数据", 1));
         float sum = 0;
@@ -923,6 +929,12 @@ public class WatchView extends View {
         invalidate();
     }
 
+    /** 打开官网弹窗（复制链接 / 打开浏览器 / 取消） */
+    public void openSite() {
+        sheetKind = 4; sheetI = -1; sheetKey = ""; sheetScroll = 0;
+        invalidate();
+    }
+
     public void closeSheet() {
         sheetKind = 0; sheetI = -1; sheetKey = "";
         invalidate();
@@ -941,6 +953,10 @@ public class WatchView extends View {
         hitClipTop = -9999;
         hitClipBottom = 99999;
         c.drawRect(0, 0, 400, 400, fillPaint(0xB8070A0E));
+        if (sheetKind == 4) {
+            drawSitePopup(c);
+            return;
+        }
         // 拦截落在浮层上的点击，避免穿透到后面的页面
         addHit(0, 0, 400, 400, "");
         RectF panel = new RectF(26, 40, 374, 360);
@@ -990,6 +1006,47 @@ public class WatchView extends View {
                 drawSheetButton(c, bx0 + bw + 8, btnY, bw, bh, sheetActions.get(1));
             }
         }
+    }
+
+    /** 官网弹窗：显示链接，三个按钮「复制链接 / 打开浏览器 / 取消」纵向排列，保证小圆屏上文字完整显示 */
+    void drawSitePopup(Canvas c) {
+        // 拦截落在遮罩上的点击，避免穿透到后面的页面
+        addHit(0, 0, 400, 400, "");
+        RectF panel = new RectF(36, 44, 364, 356);
+        c.drawRoundRect(panel, 30, 30, fillPaint(0xFF0D131B));
+        c.drawRoundRect(panel, 30, 30, strokePaint(C_LINE2, 1f));
+
+        // 标题与说明
+        ctext(c, "GitHub 手表端官网", 200, 84, 17f, C_TEXT, true);
+        ctext(c, "在线安装页 · 可复制链接或浏览器打开", 200, 108, 11.5f, C_DIM, false);
+
+        // 链接展示框（自动换行、完整显示）
+        float boxX = 62, boxY = 122, boxW = 276, boxH = 52;
+        rr(c, boxX, boxY, boxW, boxH, 14, fillPaint(0xFF090D13));
+        rr(c, boxX, boxY, boxW, boxH, 14, strokePaint(C_LINE, 1f));
+        Txt urlTxt = new Txt(Updater.SITE_URL, 10.5f, RGB_BLUE, false, 3, (int) (boxW - 24), 1);
+        float ty = boxY + (boxH - urlTxt.h()) / 2f;
+        urlTxt.drawCentered(c, 200, ty);
+
+        // 三个按钮：纵向等宽排列，宽度足够，不会截断
+        float bw = 256, bx = (400 - bw) / 2f, bh = 40, gap = 8;
+        float y1 = 186;
+        drawSiteBtn(c, bx, y1, bw, bh, "复制链接", "sitecopy", true);
+        drawSiteBtn(c, bx, y1 + bh + gap, bw, bh, "打开浏览器", "siteopen", false);
+        drawSiteBtn(c, bx, y1 + (bh + gap) * 2, bw, bh, "取消", "closesheet", false);
+    }
+
+    void drawSiteBtn(Canvas c, float x, float y, float w, float h, String label, String action, boolean primary) {
+        if (primary) {
+            rr(c, x, y, w, h, h / 2f, fillPaint(0xFF238636));
+            rr(c, x, y, w, h, h / 2f, strokePaint(0x3DFFFFFF, 1f));
+            ctext(c, label, x + w / 2f, y + h / 2f, 15.5f, 0xFFFFFFFF, true);
+        } else {
+            rr(c, x, y, w, h, h / 2f, fillPaint(0x12FFFFFF));
+            rr(c, x, y, w, h, h / 2f, strokePaint(C_LINE2, 1f));
+            ctext(c, label, x + w / 2f, y + h / 2f, 15f, C_TEXT, false);
+        }
+        addHit(x, y, w, h, action);
     }
 
     void drawSheetButton(Canvas c, float x, float y, float w, float h, SheetAction a) {
@@ -1300,6 +1357,14 @@ public class WatchView extends View {
                 if (host != null) host.installUpdate();
             } else if ("lanzou".equals(action)) {
                 if (host != null) host.openLanzou();
+            } else if ("site".equals(action)) {
+                openSite();
+            } else if ("sitecopy".equals(action)) {
+                closeSheet();
+                if (host != null) host.copyLink(Updater.SITE_URL);
+            } else if ("siteopen".equals(action)) {
+                closeSheet();
+                if (host != null) host.openUrl(Updater.SITE_URL);
             }
         } catch (Exception ignored) {
         }

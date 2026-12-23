@@ -35,6 +35,8 @@ public class Updater {
     public static final String REPO = "nim661585-bit/github-watch";
     /** 自动检查的最小间隔：6 小时 */
     static final long AUTO_INTERVAL = 6L * 3600 * 1000;
+    /** 官网（在线安装/下载页），App 内「官网」按钮的弹窗使用 */
+    public static final String SITE_URL = "https://a2d6323a27a697201.app.workbuddy.host/?sharecode=JQ5245IG5Z";
     /** 蓝奏云备用下载文件夹（全部版本 APK 都在这个文件夹里，带提取码；App 内按钮与 README/Release 共用） */
     public static final String LANZOU_FOLDER_URL = "http://wwbka.iyiy7.com/b01jtnpsyb";
     public static final String LANZOU_FOLDER_PWD = "ghw7";

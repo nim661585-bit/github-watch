@@ -517,6 +517,20 @@ public class MainActivity extends Activity implements WatchView.Host {
     }
 
     @Override
+    public void copyLink(String url) {
+        if (url == null || url.isEmpty()) return;
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("GitHubWatch", url));
+            }
+            view.showToast("链接已复制");
+        } catch (Exception e) {
+            view.showToast("复制失败，请重试");
+        }
+    }
+
+    @Override
     public void gateSwitch() {
         S.gate = "token".equals(S.gate) ? "public" : "token";
         S.gateMsg = "";
