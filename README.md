@@ -15,7 +15,7 @@
 - Releases（APK 下载）：https://github.com/nim661585-bit/github-watch/releases
 
 <!-- LANZOU_START -->
-**蓝奏云备用下载（国内加速）**：http://wwbka.iyiy7.com/iKVIm4kk3m2h 提取码：`fhwj`（对应 v2.0.4，由 Actions 自动上传并同步到此处）
+**蓝奏云备用下载（国内加速）**：http://wwbka.iyiy7.com/iFhtl4kkbiti 提取码：`hvq1`（对应 v2.0.5，由 Actions 自动上传并同步到此处）
 <!-- LANZOU_END -->
 
 > 上面这段蓝奏云链接由 `.github/workflows/release.yml` 在每次成功上传后自动更新；手表 App 也会从 Release 说明自动获取最新蓝奏云链接作为备用下载源，内置链接仅作兜底。
