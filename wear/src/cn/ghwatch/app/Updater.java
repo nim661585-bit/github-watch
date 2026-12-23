@@ -29,8 +29,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 应用内自动更新：从 GitHub Release 读取最新版本，后台下载 APK 并校验 SHA-256。
- * 只依赖公开 API（无需 Token），因此可以永久使用。
+ * 应用内自动更新：从 GitHub Release 读取最新版本，优先从官网托管的 APK 直链下载，
+ * 失败时依次回退 GitHub Release 附件与蓝奏云，并校验 SHA-256。
+ * 只依赖公开地址（无需 Token），因此可以永久使用。
  */
 public class Updater {
 
@@ -38,7 +39,16 @@ public class Updater {
     /** 自动检查的最小间隔：6 小时 */
     static final long AUTO_INTERVAL = 6L * 3600 * 1000;
     /** 官网（在线安装/下载页），App 内「官网」按钮的弹窗使用 */
-    public static final String SITE_URL = "https://a2d6323a27a697201.app.workbuddy.host/?sharecode=JQ5245IG5Z";
+    public static final String SITE_BASE = "https://a2d6323a27a697201.app.workbuddy.host";
+    public static final String SITE_SHARE_CODE = "JQ5245IG5Z";
+    public static final String SITE_URL = SITE_BASE + "/?sharecode=" + SITE_SHARE_CODE;
+
+    /** 官网托管的 APK 直链（自动更新主下载源）：{SITE_BASE}/GitHubWatch-<版本>.apk?sharecode=... */
+    public static String siteApkUrl(String tag) {
+        String ver = tag == null ? "" : tag.trim();
+        if (ver.startsWith("v") || ver.startsWith("V")) ver = ver.substring(1);
+        return SITE_BASE + "/GitHubWatch-" + ver + ".apk?sharecode=" + SITE_SHARE_CODE;
+    }
     /** 蓝奏云备用下载文件夹（全部版本 APK 都在这个文件夹里，带提取码；App 内按钮与 README/Release 共用） */
     public static final String LANZOU_FOLDER_URL = "http://wwbka.iyiy7.com/b01jtnpsyb";
     public static final String LANZOU_FOLDER_PWD = "ghw7";
@@ -68,6 +78,8 @@ public class Updater {
 
     public static class Rel {
         public String tag = "", notes = "", url = "", name = "", digest = "";
+        /** GitHub Release 附件地址（官网直链失败时的备用源） */
+        public String githubUrl = "";
         public String lanzouUrl = "", lanzouPwd = "";
         public String folderUrl = "", folderPwd = "";
         public long size;
@@ -227,7 +239,7 @@ public class Updater {
                     String n = a.optString("name", "");
                     if (n.toLowerCase(Locale.US).endsWith(".apk")) {
                         r.name = n;
-                        r.url = a.optString("browser_download_url", "");
+                        r.githubUrl = a.optString("browser_download_url", "");
                         r.size = a.optLong("size", 0);
                         String d = a.optString("digest", "");
                         if (!d.isEmpty()) r.digest = d; // 否则保留 notes 中解析出的 SHA-256
@@ -235,7 +247,8 @@ public class Updater {
                     }
                 }
             }
-            if (r.tag.isEmpty() || r.url.isEmpty()) return null;
+            if (!r.tag.isEmpty()) r.url = siteApkUrl(r.tag);
+            if (r.tag.isEmpty() || (r.url.isEmpty() && r.githubUrl.isEmpty())) return null;
             return r;
         } finally {
             if (c != null) c.disconnect();
@@ -271,7 +284,8 @@ public class Updater {
             Rel r = new Rel();
             r.tag = tag;
             r.name = "GitHubWatch-" + ver + ".apk";
-            r.url = "https://github.com/" + REPO + "/releases/download/" + tag + "/" + r.name;
+            r.githubUrl = "https://github.com/" + REPO + "/releases/download/" + tag + "/" + r.name;
+            r.url = siteApkUrl(tag);
             return r;
         } finally {
             if (c != null) c.disconnect();
@@ -341,13 +355,25 @@ public class Updater {
             List<String> errs = new ArrayList<>();
             boolean ok = false;
             try {
-                // 主源：GitHub Release 附件
-                try {
-                    fetchApk(rel.url, null, tmp, rel.size, rel.digest);
-                    ok = true;
-                } catch (Exception e) {
-                    errs.add("GitHub：" + (e.getMessage() == null ? "下载失败" : e.getMessage()));
-                    if (tmp.exists()) tmp.delete();
+                // 主源：官网托管的 APK 直链（国内访问快）
+                if (!rel.url.isEmpty()) {
+                    try {
+                        fetchApk(rel.url, null, tmp, rel.size, rel.digest);
+                        ok = true;
+                    } catch (Exception e) {
+                        errs.add("官网直链：" + (e.getMessage() == null ? "下载失败" : e.getMessage()));
+                        if (tmp.exists()) tmp.delete();
+                    }
+                }
+                // 次源：GitHub Release 附件
+                if (!ok && rel.githubUrl != null && !rel.githubUrl.isEmpty() && !rel.githubUrl.equals(rel.url)) {
+                    try {
+                        fetchApk(rel.githubUrl, null, tmp, rel.size, rel.digest);
+                        ok = true;
+                    } catch (Exception e) {
+                        errs.add("GitHub：" + (e.getMessage() == null ? "下载失败" : e.getMessage()));
+                        if (tmp.exists()) tmp.delete();
+                    }
                 }
                 // 备用源：蓝奏云国内加速（主源失败时尝试；优先用 Release 说明自动获取的最新链接，
                 // 解析不到则回退到软件内置的蓝奏云链接）
