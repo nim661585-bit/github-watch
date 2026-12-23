@@ -20,6 +20,7 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.inputmethod.EditorInfo;
@@ -205,6 +206,17 @@ public class MainActivity extends Activity implements WatchView.Host {
             return false;
         });
         return e;
+    }
+
+    /** 旋转表冠统一入口：无论焦点在视图还是输入框，都优先交给 WatchView 滚动当前内容 */
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent ev) {
+        if (view != null && ev != null && ev.getAction() == MotionEvent.ACTION_SCROLL) {
+            float d = ev.getAxisValue(MotionEvent.AXIS_SCROLL);
+            if (d == 0) d = ev.getAxisValue(MotionEvent.AXIS_RELATIVE_X);
+            if (d != 0 && view.onRotary(d)) return true;
+        }
+        return super.dispatchGenericMotionEvent(ev);
     }
 
     /* ================= WatchView.Host ================= */

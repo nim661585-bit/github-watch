@@ -154,6 +154,15 @@ public class WatchView extends View {
         tfN = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL);
         tfB = Typeface.create(Typeface.DEFAULT, Typeface.BOLD);
         scroller = new OverScroller(ctx);
+        // 让自定义视图可获取焦点，Wear OS 旋转表冠（表冠滑动）事件才会稳定派发到本视图
+        setFocusable(true);
+        setFocusableInTouchMode(true);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        requestFocus();
     }
 
     public void setHost(Host h) { this.host = h; }
@@ -1251,14 +1260,24 @@ public class WatchView extends View {
         return v < a ? a : (v > b ? b : v);
     }
 
+    /**
+     * 旋转表冠滚动（表冠滑动）：delta > 0 表示向下转、内容向下滚动；返回是否已消费。
+     * 输入框（Token 输入）显示时只消费不滚动，避免误操作。
+     */
+    public boolean onRotary(float delta) {
+        if (delta == 0) return false;
+        if (lastEditVisible) return true;
+        if (scroller != null) scroller.abortAnimation();
+        scrollBy(delta * 44f);
+        return true;
+    }
+
     @Override
     public boolean onGenericMotionEvent(MotionEvent e) {
         if (e.getAction() == MotionEvent.ACTION_SCROLL) {
             float d = e.getAxisValue(MotionEvent.AXIS_SCROLL);
-            if (d != 0) {
-                scrollBy(d * 28f);
-                return true;
-            }
+            if (d == 0) d = e.getAxisValue(MotionEvent.AXIS_RELATIVE_X);
+            if (d != 0 && onRotary(d)) return true;
         }
         return super.onGenericMotionEvent(e);
     }
