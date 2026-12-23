@@ -4,7 +4,7 @@
 
 仓库里有两种形态：
 
-- **原生 Wear OS 应用（2.0.6，推荐）**：纯 Android 原生实现，界面由 Canvas 直接绘制，不加载任何网页、不含 WebView，直连 `api.github.com`，装到手表上独立运行。
+- **原生 Wear OS 应用（2.0.7，推荐）**：纯 Android 原生实现，界面由 Canvas 直接绘制，不加载任何网页、不含 WebView，直连 `api.github.com`，装到手表上独立运行。
 - 早期网页版（PWA）与 WebView 壳：保留在仓库里作为网页/浏览器形态，见文末「网页版」。
 
 ![原生界面预览](wear/preview-grid.png)
@@ -30,12 +30,12 @@
 
 ## 原生 Wear OS APK
 
-已构建好的安装包：`dist/GitHubWatch-2.0.6.apk`（123,871 字节，SHA-256 `7163e5defa700b6fbfa441e6092d22271659b82a66f7b8382eb341876d32e1c2`，即 Actions 构建的 v2.0.6 Release 附件）。
+已构建好的安装包：`dist/GitHubWatch-2.0.7.apk`（127,967 字节，SHA-256 `6f14887e0c29931df59c6a506a1c685a820d1b6a7d715cd0974158a2d7aee6fa`，即 Actions 构建的 v2.0.7 Release 附件）。
 
 | 项 | 值 |
 | --- | --- |
 | 包名 | `cn.ghwatch.app`（与 1.x 相同，可直接覆盖升级） |
-| 版本 | 2.0.6（versionCode 8） |
+| 版本 | 2.0.7（versionCode 9） |
 | 兼容 | Android 8.0+ / Wear OS 2+（minSdk 26），targetSdk 34 |
 | 权限 | `INTERNET`、`REQUEST_INSTALL_PACKAGES`（仅用于安装自身更新） |
 | 体积 | 约 115 KB，无 assets/www，无 WebView |
@@ -44,7 +44,7 @@
 **安装**
 
 ```bash
-adb install -r dist/GitHubWatch-2.0.6.apk
+adb install -r dist/GitHubWatch-2.0.7.apk
 # 或把 APK 传到手表/手机上点开安装（需允许「未知来源」）
 ```
 
@@ -122,7 +122,7 @@ JSON_JAR=/path/to/json.jar ANDROID_HOME=/path/to/sdk ./wear/build.sh
 
 ```
 github-watch/
-├─ wear/                      原生 Wear OS 工程（2.0.6）
+├─ wear/                      原生 Wear OS 工程（2.0.7）
 │  ├─ AndroidManifest.xml     INTERNET + 安装自身更新权限，声明 wearable standalone
 │  ├─ src/cn/ghwatch/app/
 │  │  ├─ MainActivity.java    生命周期、输入框、后台线程与 Host 回调
@@ -142,7 +142,7 @@ github-watch/
 ├─ scripts/upload_lanzou.py   CI 蓝奏云上传：Cookie 登录并输出分享链接
 ├─ scripts/sync_lanzou_readme.py  CI 自动把最新蓝奏云链接回写 README
 ├─ .github/workflows/release.yml  自动构建、蓝奏云上传与发布
-├─ dist/GitHubWatch-2.0.6.apk 当前原生安装包（与 v2.0.6 Release 附件一致）
+├─ dist/GitHubWatch-2.0.7.apk 当前原生安装包（与 v2.0.7 Release 附件一致）
 ├─ legacy-webview/            旧版 WebView 壳 APK（1.0.0，已不推荐）
 ├─ index.html / styles.css / app.js / manifest.webmanifest / sw.js / icons/   网页版（PWA）
 └─ android/                   旧版 WebView 壳工程（1.0.0）
