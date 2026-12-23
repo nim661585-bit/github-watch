@@ -35,6 +35,9 @@ public class Updater {
     public static final String REPO = "nim661585-bit/github-watch";
     /** 自动检查的最小间隔：6 小时 */
     static final long AUTO_INTERVAL = 6L * 3600 * 1000;
+    /** 软件内置的蓝奏云备用下载链接（CI 自动上传后同步；Release 说明中有更新链接时优先用最新的） */
+    public static final String BUILTIN_LANZOU_URL = "http://wwbka.iyiy7.com/iKVIm4kk3m2h";
+    public static final String BUILTIN_LANZOU_PWD = "fhwj";
 
     public interface Listener {
         /** 状态变化：刷新界面；toast 非空时弹一条轻提示 */
@@ -308,13 +311,17 @@ public class Updater {
                     errs.add("GitHub：" + (e.getMessage() == null ? "下载失败" : e.getMessage()));
                     if (tmp.exists()) tmp.delete();
                 }
-                // 备用源：蓝奏云国内加速（仅在主源失败且 Release 说明里带有链接时尝试）
-                if (!ok && rel.lanzouUrl != null && !rel.lanzouUrl.isEmpty()) {
+                // 备用源：蓝奏云国内加速（主源失败时尝试；优先用 Release 说明自动获取的最新链接，
+                // 解析不到则回退到软件内置的蓝奏云链接）
+                if (!ok) {
+                    boolean fromNotes = rel.lanzouUrl != null && !rel.lanzouUrl.isEmpty();
+                    String lzUrl = fromNotes ? rel.lanzouUrl : BUILTIN_LANZOU_URL;
+                    String lzPwd = fromNotes ? rel.lanzouPwd : BUILTIN_LANZOU_PWD;
                     try {
                         String ua = "GitHubWatch/" + S.appVersion + " (Android Wear)";
                         String direct = new Lanzou(new Lanzou.NetFetcher(ua))
-                                .resolveDirectUrl(rel.lanzouUrl, rel.lanzouPwd);
-                        fetchApk(direct, rel.lanzouUrl, tmp, rel.size, rel.digest);
+                                .resolveDirectUrl(lzUrl, lzPwd);
+                        fetchApk(direct, lzUrl, tmp, rel.size, rel.digest);
                         ok = true;
                     } catch (Exception e) {
                         errs.add("蓝奏云：" + (e.getMessage() == null ? "下载失败" : e.getMessage()));

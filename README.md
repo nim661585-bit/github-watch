@@ -9,20 +9,16 @@
 
 ![原生界面预览](wear/preview-grid.png)
 
-## 仓库与永久自动发布
+## 仓库与下载
 
 - 仓库：https://github.com/nim661585-bit/github-watch
 - Releases（APK 下载）：https://github.com/nim661585-bit/github-watch/releases
-- **不依赖任何个人令牌**：发布全程使用 GitHub Actions 每次运行自动签发的内置 `GITHUB_TOKEN`，不会过期，也不需要每年重新申请 PAT。
-- **触发方式**：推送到 `main`（改动 `wear/**`、`android/**`、`scripts/**` 或工作流本身）、每周一 03:00 UTC 定时巡检、或在 Actions 页面手动 `Run workflow`（可勾选强制重发当前版本）。
-- **自动定版本**（`scripts/next-release.sh`）：
-  - 源码（`wear/src`、`wear/res`、`AndroidManifest.xml`、`build.sh`）相对最新 tag 有改动 → 自动把补丁号 +1、`VER_CODE` +1，提交 `chore(release): vX.Y.Z` 回 `main`，再构建并发布新 Release；
-  - `wear/build.sh` 里手动把 `VER_NAME` 改成新 minor/major（对应 tag 不存在）→ 按你写的版本发布；
-  - 只改了文档等非源码文件 → 跳过构建，不产生空版本。
-- 工作流：`.github/workflows/release.yml`，产物挂在 `vX.Y.Z` Release 的 `GitHubWatch-X.Y.Z.apk`。
-- **蓝奏云自动上传（国内加速备用源）**：配置仓库 Secret `LZ_COOKIE` 后，每次自动发布都会把 APK 同步上传到蓝奏云，并把分享链接/提取码写进 Release 说明。未配置 Secret 或蓝奏云风控失败时自动跳过，不影响 GitHub Release 发布。可选 Secret `LZ_FOLDER_ID` 指定上传目录（默认根目录）。
-  - Cookie 获取：浏览器登录 `https://pc.woozooo.com/`，按 F12 → Application → Cookies，复制完整 Cookie 字符串（必须含 `ylogin` 与 `phpdisk_info`），保存到仓库 Settings → Secrets and variables → Actions → New repository secret，名称 `LZ_COOKIE`。Cookie 过期后重新复制更新即可。
-  - 上传脚本 `scripts/upload_lanzou.py` 使用第三方库 `lanzou-api`（蓝奏云无官方 API），凭据只从环境变量读取，绝不写入代码或日志。
+
+<!-- LANZOU_START -->
+**蓝奏云备用下载（国内加速）**：http://wwbka.iyiy7.com/iKVIm4kk3m2h 提取码：`fhwj`（对应 v2.0.4，由 Actions 自动上传并同步到此处）
+<!-- LANZOU_END -->
+
+> 上面这段蓝奏云链接由 `.github/workflows/release.yml` 在每次成功上传后自动更新；手表 App 也会从 Release 说明自动获取最新蓝奏云链接作为备用下载源，内置链接仅作兜底。
 
 ## 在线下载
 
@@ -70,7 +66,7 @@ adb shell am start -n cn.ghwatch.app/.MainActivity --es token ghp_xxxxxxxx
 
 Token 只保存在手表本机的 `SharedPreferences` 里，应用直接向 `api.github.com` 发 HTTPS 请求，不经过任何中间服务器。
 
-**应用内自动更新（永久可用）**
+**应用内自动更新**
 
 - 不需要 Token：直接读取公开的 `GET /repos/nim661585-bit/github-watch/releases/latest`，所以未登录、演示模式也能检查。
 - 启动时自动检查（6 小时内不重复；概览页底部「检查更新」可手动触发），发现比当前 `versionName` 更新的版本后，自动在后台把 Release 里的 APK 下载到应用缓存目录，并用 Release 提供的 `sha256` 摘要校验，摘要不符直接丢弃。
@@ -143,7 +139,7 @@ github-watch/
 │  └─ preview-grid.png        原生界面渲染预览
 ├─ scripts/next-release.sh    CI 版本计算：自动递增补丁号并提交回 main
 ├─ scripts/upload_lanzou.py   CI 蓝奏云上传：Cookie 登录并输出分享链接
-├─ .github/workflows/release.yml  永久自动构建发布 + 每周巡检 + 手动触发
+├─ .github/workflows/release.yml  自动构建、蓝奏云上传与发布
 ├─ dist/GitHubWatch-2.0.4.apk 当前原生安装包（与 v2.0.4 Release 附件一致）
 ├─ legacy-webview/            旧版 WebView 壳 APK（1.0.0，已不推荐）
 ├─ index.html / styles.css / app.js / manifest.webmanifest / sw.js / icons/   网页版（PWA）
