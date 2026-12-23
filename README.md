@@ -20,6 +20,9 @@
   - `wear/build.sh` 里手动把 `VER_NAME` 改成新 minor/major（对应 tag 不存在）→ 按你写的版本发布；
   - 只改了文档等非源码文件 → 跳过构建，不产生空版本。
 - 工作流：`.github/workflows/release.yml`，产物挂在 `vX.Y.Z` Release 的 `GitHubWatch-X.Y.Z.apk`。
+- **蓝奏云自动上传（国内加速备用源）**：配置仓库 Secret `LZ_COOKIE` 后，每次自动发布都会把 APK 同步上传到蓝奏云，并把分享链接/提取码写进 Release 说明。未配置 Secret 或蓝奏云风控失败时自动跳过，不影响 GitHub Release 发布。可选 Secret `LZ_FOLDER_ID` 指定上传目录（默认根目录）。
+  - Cookie 获取：浏览器登录 `https://pc.woozooo.com/`，按 F12 → Application → Cookies，复制完整 Cookie 字符串（必须含 `ylogin` 与 `phpdisk_info`），保存到仓库 Settings → Secrets and variables → Actions → New repository secret，名称 `LZ_COOKIE`。Cookie 过期后重新复制更新即可。
+  - 上传脚本 `scripts/upload_lanzou.py` 使用第三方库 `lanzou-api`（蓝奏云无官方 API），凭据只从环境变量读取，绝不写入代码或日志。
 
 ## 在线下载
 
@@ -72,7 +75,8 @@ Token 只保存在手表本机的 `SharedPreferences` 里，应用直接向 `api
 - 不需要 Token：直接读取公开的 `GET /repos/nim661585-bit/github-watch/releases/latest`，所以未登录、演示模式也能检查。
 - 启动时自动检查（6 小时内不重复；概览页底部「检查更新」可手动触发），发现比当前 `versionName` 更新的版本后，自动在后台把 Release 里的 APK 下载到应用缓存目录，并用 Release 提供的 `sha256` 摘要校验，摘要不符直接丢弃。
 - 下载完成后概览页出现「新版本 vX.Y.Z 已下载」卡片和「立即安装」按钮，点击后调用系统 `PackageInstaller` 弹出安装确认；首次会引导到系统「允许安装未知应用」页面，授权返回后自动继续安装。装完直接覆盖升级，本地登录态与缓存保留。
-- 更新包与安装逻辑在 `Updater.java` / `MainActivity.java`，只看 GitHub Release，不依赖任何自己的服务器或会过期的密钥。
+- **双下载源**：优先从 GitHub Release 附件下载；若 GitHub 下载失败（网络不通/超时/校验不符），且 Release 说明中带有蓝奏云备用链接，则自动解析蓝奏云分享页直链改从蓝奏云下载（国内速度更快），两个来源都经过同一 SHA-256 校验，摘要不符直接丢弃。蓝奏云解析由 `Lanzou.java` 实现（含提取码与反爬 Cookie 处理），仅作兜底，页面改版时不影响 GitHub 主源。
+- 更新包与安装逻辑在 `Updater.java` / `MainActivity.java` / `Lanzou.java`，只看 GitHub Release 与蓝奏云，不依赖任何自己的服务器或会过期的密钥。
 
 **需要的权限**
 
@@ -130,13 +134,15 @@ github-watch/
 │  │  ├─ Models.java          数据模型 + 缓存 JSON 序列化
 │  │  ├─ Demo.java            内置演示数据（含近半年贡献日历）
 │  │  ├─ Store.java           SharedPreferences 存储
-│  │  ├─ Updater.java         应用内自动更新：检查 Release、下载并校验 SHA-256
+│  │  ├─ Updater.java         应用内自动更新：检查 Release、双源下载并校验 SHA-256
+│  │  ├─ Lanzou.java          蓝奏云分享页直链解析（备用下载源）
 │  │  └─ State.java           运行状态（含更新状态与当前版本号）
 │  ├─ res/                    主题、颜色、字符串、自适应图标
 │  ├─ build.sh                一键构建脚本（无 Gradle）
 │  ├─ keystore.jks            本地测试签名密钥
 │  └─ preview-grid.png        原生界面渲染预览
 ├─ scripts/next-release.sh    CI 版本计算：自动递增补丁号并提交回 main
+├─ scripts/upload_lanzou.py   CI 蓝奏云上传：Cookie 登录并输出分享链接
 ├─ .github/workflows/release.yml  永久自动构建发布 + 每周巡检 + 手动触发
 ├─ dist/GitHubWatch-2.0.2.apk 当前原生安装包（与 v2.0.2 Release 附件一致）
 ├─ legacy-webview/            旧版 WebView 壳 APK（1.0.0，已不推荐）
@@ -150,6 +156,7 @@ github-watch/
 - 数据层：用本地模拟的 GitHub 服务（含 GraphQL 贡献日历、搜索、通知、事件、Star、仓库）跑通了 Token 模式全链路解析，以及 `markRead`、`markAllRead`、`fetchBody`；同时用真实 `api.github.com` 验证了公开模式请求与 401 处理
 - 自动更新：用 AWT 垫片渲染了概览页的 6 种更新状态（待检查 / 检查中 / 下载进度 / 已下载可安装 / 失败重试 / 已是最新）逐张检查排版；给 `Updater` 写了 JVM 测试，覆盖版本号比较、真实访问 GitHub Release、下载 APK 并校验 SHA-256、重启后恢复已下载更新、已是最新提示
 - 发布脚本：在带裸仓库的临时克隆里实测了源码改动自动升补丁号、仅文档改动跳过、`FORCE` 强制重发、手动改 minor 版本、跳过已占用 tag 等场景
+- 蓝奏云备用源：给 `Lanzou.java` 写了 JVM 测试，反爬算法与 `lanzou-api` 输出逐字一致，覆盖无密码 / 有密码提取码 / 反爬 Cookie 三种分享页解析；并用本地 HTTP 服务端到端验证了「GitHub 主源返回 503 → 自动切蓝奏云 → 下载 APK → SHA-256 校验通过」的完整链路（真实蓝奏云上传需配置 `LZ_COOKIE` 后由 Actions 执行，蓝奏云海外 IP 可能触发风控）
 - 安装包：`aapt2 badging` 确认包名 / 版本 / 权限 / 启动 Activity 正确，dex 中无任何 `WebView` 引用、包内无 assets 资源，`apksigner verify` 签名校验通过
 - 尚未做的是真机点击验证：实际输入法粘贴、系统浏览器跳转、表冠灵敏度、系统安装确认弹窗这几项依赖真机，装到手表后如果遇到问题告诉我现象即可调整
 

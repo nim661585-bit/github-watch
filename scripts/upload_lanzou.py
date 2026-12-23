@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""把构建好的 APK 上传到蓝奏云，并把分享链接/提取码输出给 GitHub Actions。
+
+蓝奏云没有官方开放 API，这里使用第三方库 lanzou-api 的 cookie 登录方式。
+凭据只从环境变量读取，绝不写入仓库文件、日志或 Release 说明。
+
+环境变量：
+  LZ_COOKIE      必填，蓝奏云网页登录后的完整 Cookie 字符串（需含 ylogin、phpdisk_info）
+  LZ_FOLDER_ID   可选，目标文件夹 ID，默认 -1（根目录）
+  APK            必填，要上传的 APK 路径
+  GITHUB_OUTPUT  可选，Actions 输出文件
+
+输出到 GITHUB_OUTPUT / 标准输出：
+  lanzou_url=<分享链接>
+  lanzou_pwd=<提取码，可能为空>
+"""
+import os
+import sys
+
+try:
+    from lanzou.api import LanZouCloud
+except ImportError:
+    print("缺少依赖 lanzou-api，请先执行 pip install lanzou-api==2.6.11", file=sys.stderr)
+    sys.exit(2)
+
+
+def parse_cookie(raw: str) -> dict:
+    """把浏览器复制的 Cookie 字符串解析为 dict。"""
+    out = {}
+    for part in (raw or "").split(";"):
+        part = part.strip()
+        if not part or "=" not in part:
+            continue
+        k, v = part.split("=", 1)
+        k, v = k.strip(), v.strip()
+        if k:
+            out[k] = v
+    return out
+
+
+def main() -> int:
+    cookie = parse_cookie(os.environ.get("LZ_COOKIE", ""))
+    missing = [k for k in ("ylogin", "phpdisk_info") if not cookie.get(k)]
+    if missing:
+        print("LZ_COOKIE 缺少必要字段：" + ", ".join(missing), file=sys.stderr)
+        print("请在蓝奏云网页登录 https://pc.woozooo.com/ 后复制完整 Cookie 存入仓库 Secret LZ_COOKIE。", file=sys.stderr)
+        return 2
+
+    apk = os.environ.get("APK", "").strip()
+    if not apk or not os.path.isfile(apk):
+        print("未找到 APK 文件：" + apk, file=sys.stderr)
+        return 2
+
+    try:
+        folder_id = int(os.environ.get("LZ_FOLDER_ID", "-1").strip() or "-1")
+    except ValueError:
+        folder_id = -1
+
+    lz = LanZouCloud()
+    code = lz.login_by_cookie(cookie)
+    if code != LanZouCloud.SUCCESS:
+        print(f"蓝奏云 Cookie 登录失败（code={code}），Cookie 可能已过期，请重新复制更新 LZ_COOKIE。", file=sys.stderr)
+        return 1
+
+    fid = lz.upload_file(apk, folder_id=folder_id)
+    if fid <= 0:
+        print(f"蓝奏云上传失败（code={fid}，文件 {os.path.basename(apk)}）", file=sys.stderr)
+        return 1
+
+    share = lz.get_share_info(fid, is_file=True)
+    if share.code != LanZouCloud.SUCCESS or not share.url:
+        print(f"获取蓝奏云分享链接失败（code={share.code}）", file=sys.stderr)
+        return 1
+
+    url = share.url.strip()
+    pwd = (share.pwd or "").strip()
+    print(f"蓝奏云上传成功：{os.path.basename(apk)} -> {url}" + (f" 提取码：{pwd}" if pwd else ""))
+
+    out_path = os.environ.get("GITHUB_OUTPUT", "")
+    lines = [f"lanzou_url={url}", f"lanzou_pwd={pwd}"]
+    if out_path:
+        with open(out_path, "a", encoding="utf-8") as f:
+            for line in lines:
+                f.write(line + "\n")
+    else:
+        for line in lines:
+            print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

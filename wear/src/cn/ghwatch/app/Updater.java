@@ -19,8 +19,12 @@ import java.net.URL;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 应用内自动更新：从 GitHub Release 读取最新版本，后台下载 APK 并校验 SHA-256。
@@ -49,6 +53,7 @@ public class Updater {
 
     public static class Rel {
         public String tag = "", notes = "", url = "", name = "", digest = "";
+        public String lanzouUrl = "", lanzouPwd = "";
         public long size;
     }
 
@@ -198,6 +203,7 @@ public class Updater {
             Rel r = new Rel();
             r.tag = j.optString("tag_name", "").trim();
             r.notes = j.optString("body", "");
+            parseNotes(r);
             JSONArray assets = j.optJSONArray("assets");
             if (assets != null) {
                 for (int i = 0; i < assets.length(); i++) {
@@ -207,7 +213,8 @@ public class Updater {
                         r.name = n;
                         r.url = a.optString("browser_download_url", "");
                         r.size = a.optLong("size", 0);
-                        r.digest = a.optString("digest", "");
+                        String d = a.optString("digest", "");
+                        if (!d.isEmpty()) r.digest = d; // 否则保留 notes 中解析出的 SHA-256
                         break;
                     }
                 }
@@ -255,6 +262,25 @@ public class Updater {
         }
     }
 
+    private static final Pattern P_SHA = Pattern.compile("SHA-256[：:]\\s*([0-9a-fA-F]{64})");
+    private static final Pattern P_LANZOU = Pattern.compile("蓝奏云备用下载[^\\n]*?[：:]\\s*(https?://[^\\s\\u4e00-\\u9fa5]+)");
+    private static final Pattern P_PWD = Pattern.compile("提取码[：:]\\s*([A-Za-z0-9]+)");
+
+    /** 从 Release 说明中解析蓝奏云备用链接、提取码与 APK 的 SHA-256 */
+    static void parseNotes(Rel r) {
+        String notes = r.notes == null ? "" : r.notes;
+        Matcher sm = P_SHA.matcher(notes);
+        if (sm.find() && (r.digest == null || r.digest.isEmpty())) {
+            r.digest = "sha256:" + sm.group(1).toLowerCase(Locale.US);
+        }
+        Matcher lm = P_LANZOU.matcher(notes);
+        if (lm.find()) {
+            r.lanzouUrl = lm.group(1).trim();
+            Matcher pm = P_PWD.matcher(notes.substring(lm.end()));
+            if (pm.find()) r.lanzouPwd = pm.group(1);
+        }
+    }
+
     private static String readAll(InputStream is) throws Exception {
         if (is == null) return "";
         StringBuilder sb = new StringBuilder();
@@ -271,43 +297,31 @@ public class Updater {
             if (!dir.exists()) dir.mkdirs();
             File tmp = new File(dir, "download.tmp");
             File dst = new File(dir, "GitHubWatch-" + safe(rel.tag) + ".apk");
-            HttpURLConnection c = null;
-            String err = null;
+            List<String> errs = new ArrayList<>();
+            boolean ok = false;
             try {
-                c = (HttpURLConnection) new URL(rel.url).openConnection();
-                c.setConnectTimeout(12000);
-                c.setReadTimeout(30000);
-                c.setInstanceFollowRedirects(true);
-                c.setRequestProperty("Accept", "application/octet-stream");
-                c.setRequestProperty("User-Agent", "GitHubWatch/" + S.appVersion + " (Android Wear)");
-                int code = c.getResponseCode();
-                if (code >= 400) throw new Exception("下载失败（HTTP " + code + "）");
-                long total = rel.size > 0 ? rel.size : c.getContentLengthLong();
-                MessageDigest md = MessageDigest.getInstance("SHA-256");
-                long got = 0;
-                int lastPct = -1;
-                try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
-                    byte[] buf = new byte[16384];
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        out.write(buf, 0, n);
-                        md.update(buf, 0, n);
-                        got += n;
-                        if (total > 0) {
-                            int pct = (int) Math.min(99, got * 100 / total);
-                            if (pct >= lastPct + 5) {
-                                lastPct = pct;
-                                postProgress(pct);
-                            }
-                        }
+                // 主源：GitHub Release 附件
+                try {
+                    fetchApk(rel.url, null, tmp, rel.size, rel.digest);
+                    ok = true;
+                } catch (Exception e) {
+                    errs.add("GitHub：" + (e.getMessage() == null ? "下载失败" : e.getMessage()));
+                    if (tmp.exists()) tmp.delete();
+                }
+                // 备用源：蓝奏云国内加速（仅在主源失败且 Release 说明里带有链接时尝试）
+                if (!ok && rel.lanzouUrl != null && !rel.lanzouUrl.isEmpty()) {
+                    try {
+                        String ua = "GitHubWatch/" + S.appVersion + " (Android Wear)";
+                        String direct = new Lanzou(new Lanzou.NetFetcher(ua))
+                                .resolveDirectUrl(rel.lanzouUrl, rel.lanzouPwd);
+                        fetchApk(direct, rel.lanzouUrl, tmp, rel.size, rel.digest);
+                        ok = true;
+                    } catch (Exception e) {
+                        errs.add("蓝奏云：" + (e.getMessage() == null ? "下载失败" : e.getMessage()));
+                        if (tmp.exists()) tmp.delete();
                     }
                 }
-                if (got <= 0) throw new Exception("下载内容为空");
-                if (rel.digest != null && rel.digest.startsWith("sha256:")) {
-                    String calc = hex(md.digest());
-                    String want = rel.digest.substring(7).trim();
-                    if (!calc.equalsIgnoreCase(want)) throw new Exception("安装包校验失败，已丢弃");
-                }
+                if (!ok) throw new Exception(String.join("；", errs));
                 // 清掉旧版本缓存
                 File[] olds = dir.listFiles();
                 if (olds != null) {
@@ -319,13 +333,54 @@ public class Updater {
                 main.post(() -> finishDownload(rel.tag, fdst));
             } catch (Exception e) {
                 if (tmp.exists()) tmp.delete();
-                err = e.getMessage() == null ? "下载失败" : e.getMessage();
-                final String fe = err;
+                final String fe = e.getMessage() == null ? "下载失败" : e.getMessage();
                 main.post(() -> finishError(fe));
-            } finally {
-                if (c != null) c.disconnect();
             }
         });
+    }
+
+    /** 从单个 URL 下载 APK 并校验 SHA-256（结果写入 tmp） */
+    private void fetchApk(String url, String referer, File tmp, long size, String digest) throws Exception {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(12000);
+            c.setReadTimeout(30000);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("Accept", "application/octet-stream");
+            c.setRequestProperty("User-Agent", "GitHubWatch/" + S.appVersion + " (Android Wear)");
+            if (referer != null) c.setRequestProperty("Referer", referer);
+            int code = c.getResponseCode();
+            if (code >= 400) throw new Exception("HTTP " + code);
+            long total = size > 0 ? size : c.getContentLengthLong();
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            long got = 0;
+            int lastPct = -1;
+            try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    md.update(buf, 0, n);
+                    got += n;
+                    if (total > 0) {
+                        int pct = (int) Math.min(99, got * 100 / total);
+                        if (pct >= lastPct + 5) {
+                            lastPct = pct;
+                            postProgress(pct);
+                        }
+                    }
+                }
+            }
+            if (got <= 0) throw new Exception("下载内容为空");
+            if (digest != null && digest.startsWith("sha256:")) {
+                String calc = hex(md.digest());
+                String want = digest.substring(7).trim();
+                if (!calc.equalsIgnoreCase(want)) throw new Exception("安装包校验失败，已丢弃");
+            }
+        } finally {
+            if (c != null) c.disconnect();
+        }
     }
 
     private void postProgress(final int pct) {

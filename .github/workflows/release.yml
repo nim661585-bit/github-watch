@@ -35,6 +35,10 @@ concurrency:
 jobs:
   build-and-release:
     runs-on: ubuntu-latest
+    env:
+      # 蓝奏云登录 Cookie（仓库 Secret，未配置时自动跳过蓝奏云上传）
+      LZ_COOKIE: ${{ secrets.LZ_COOKIE }}
+      LZ_FOLDER_ID: ${{ secrets.LZ_FOLDER_ID }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -67,6 +71,17 @@ jobs:
         if: steps.ver.outputs.release == 'true'
         run: ./wear/build.sh
 
+      - name: Upload APK to LanZouCloud
+        id: lanzou
+        if: steps.ver.outputs.release == 'true' && env.LZ_COOKIE != ''
+        continue-on-error: true
+        env:
+          APK: ${{ steps.ver.outputs.apk }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install -q --break-system-packages lanzou-api==2.6.11
+          python3 scripts/upload_lanzou.py
+
       - name: Publish GitHub Release
         if: steps.ver.outputs.release == 'true'
         env:
@@ -75,10 +90,19 @@ jobs:
           VERSION: ${{ steps.ver.outputs.version }}
           TARGET_SHA: ${{ steps.ver.outputs.target_sha }}
           APK: ${{ steps.ver.outputs.apk }}
+          LANZOU_URL: ${{ steps.lanzou.outputs.lanzou_url }}
+          LANZOU_PWD: ${{ steps.lanzou.outputs.lanzou_pwd }}
         run: |
           set -euo pipefail
           [ -f "$APK" ] || { echo "未找到构建产物：$APK"; exit 1; }
           CODE="$(grep -E '^VER_CODE=' wear/build.sh | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
+
+          SHA="$(sha256sum "$APK" | awk '{print $1}')"
+          LANZOU_LINE=""
+          if [ -n "$LANZOU_URL" ]; then
+            LANZOU_LINE="蓝奏云备用下载（国内加速）：$LANZOU_URL"
+            if [ -n "$LANZOU_PWD" ]; then LANZOU_LINE="$LANZOU_LINE 提取码：$LANZOU_PWD"; fi
+          fi
 
           NOTES="$(cat <<EOF
           GitHub 手表端 $VERSION（versionCode $CODE）· 原生 Wear OS 应用
@@ -87,6 +111,8 @@ jobs:
           - 直连 api.github.com，Token 只保存在本机
           - 内置自动更新：启动时检查最新 Release，后台下载并校验 SHA-256，点「安装」即可升级
           - 由 GitHub Actions 在 \`$GITHUB_SHA\` 上自动构建并发布
+          SHA-256：$SHA
+          $LANZOU_LINE
 
           安装：\`adb install -r GitHubWatch-$VERSION.apk\`，或传到手表上点开安装。
           EOF
