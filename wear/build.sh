@@ -11,8 +11,8 @@ BT="$SDK/build-tools/34.0.0"
 JAR="$SDK/platforms/android-34/android.jar"
 OUT="$ROOT/build"
 DIST="${DIST_DIR:-$PARENT/dist}"
-VER_NAME="2.0.2"
-VER_CODE="4"
+VER_NAME="2.0.3"
+VER_CODE="5"
 
 [ -x "$BT/aapt2" ]  || { echo "找不到 aapt2：$BT"; exit 1; }
 [ -f "$JAR" ]       || { echo "找不到 android.jar：$JAR"; exit 1; }
